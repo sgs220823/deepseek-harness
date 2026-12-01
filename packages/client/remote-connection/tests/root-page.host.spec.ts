@@ -62,7 +62,7 @@ async function mounted(withToken = false, releaseHeldRead?: () => void) {
     rows.push({ kind: 'script', placement: 'head', text: 'window.PRIVATE_BOOT_DATA = true' })
   })
   await ctx.plugin(FrontendStatic, { distIndex: index })
-  const token = withToken ? ctx.plugin(Token, { cookieMaxAgeDays: 30 }) : undefined
+  const token = withToken ? ctx.plugin(Token, { cookieMaxAgeDays: 30, tianjianSessionSecret: '' }) : undefined
   await token?.await()
   const config = RemoteConnection.Config({ ticketLifetimeMs: 120_000, pollIntervalMs: 1000 })
   const remote = ctx.plugin(RemoteConnection, config)
@@ -219,7 +219,7 @@ it('keeps Token entries and source refusals within their WebServer isolation', a
     kind: 'exact', path: '/probe', auth: 'anonymous',
     handler(_request, response) { response.end('isolated') },
   }))
-  await isolated.plugin(Token, { cookieMaxAgeDays: 30 })
+  await isolated.plugin(Token, { cookieMaxAgeDays: 30, tianjianSessionSecret: '' })
   const isolatedEntries: WebEntryUrl[] = []
   isolated.emit(isolated.webServer, 'webserver/entry-url', publicUrl, isolatedEntries)
   expect(isolatedEntries).toHaveLength(1)
@@ -234,7 +234,7 @@ it('keeps Token entries and source refusals within their WebServer isolation', a
   expect((await fetch(`${isolated.webServer.getOrigin()}/probe`)).status).toBe(403)
   expect(deny).toHaveBeenCalledOnce()
 
-  await ctx.plugin(Token, { cookieMaxAgeDays: 30 })
+  await ctx.plugin(Token, { cookieMaxAgeDays: 30, tianjianSessionSecret: '' })
   const link = new URL(service.loginUrl())
   expect(link.origin).toBe(new URL(publicUrl).origin)
   expect(link.pathname).toBe(new URL(publicUrl).pathname)

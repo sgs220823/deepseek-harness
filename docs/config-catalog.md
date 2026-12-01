@@ -2293,9 +2293,9 @@ export interface Config {
    * validates the gateway's `tj_session` cookie instead of minting dsh-auth
    * cookies: no launch-token exchange, no API cookies. Account state is the
    * gateway's live check, so this instance validates signature and expiry only.
-   * Unset or empty keeps the official launch-token flow unchanged.
+   * Empty (the schema default) keeps the official launch-token flow unchanged.
    */
-  tianjianSessionSecret?: string
+  tianjianSessionSecret: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-host-authentication-token -->

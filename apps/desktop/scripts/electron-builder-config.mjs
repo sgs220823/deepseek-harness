@@ -28,7 +28,7 @@ import {
 import { resolveDesktopBuildCommit } from './desktop-build-commit.mjs'
 import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
 import { resolveDesktopPolicyEnvironment } from './desktop-policy-environment.mjs'
-import { resolveTianjianWebPluginDir, TIANJIAN_WEB_PLUGIN_PIECES, TIANJIAN_WEB_PLUGIN_RESOURCE_DIR } from './desktop-package-environment.mjs'
+import { resolveTianjianGatewayUrl, resolveTianjianWebPluginDir, TIANJIAN_WEB_PLUGIN_PIECES, TIANJIAN_WEB_PLUGIN_RESOURCE_DIR } from './desktop-package-environment.mjs'
 import { desktopArtifactOutput, desktopTargetBuildPaths, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
 import { installWindowsDirectoryInstaller } from './windows-directory-installer.mjs'
 import { preserveWindowsRuntimeSignature, signWindowsCode } from './windows-runtime-signature.mjs'
@@ -54,6 +54,11 @@ export function createElectronBuilderConfig(
   hostArch = process.arch,
   preparedRuntime = undefined,
 ) {
+  // Electron-builder loads this configuration directly; validating the two
+  // TianJian release inputs here closes the path that bypasses `package-target`.
+  // The gateway origin is baked into the main bundle (tsdown define), so a
+  // missing or non-origin value must never produce an artifact.
+  resolveTianjianGatewayUrl(env)
   const tianjianWebPluginDir = resolveTianjianWebPluginDir(env)
   const appId = resolveDesktopAppId(env)
   const targetPlatform = env.DSH_DESKTOP_TARGET_PLATFORM

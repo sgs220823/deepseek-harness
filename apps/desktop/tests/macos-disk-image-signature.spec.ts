@@ -12,7 +12,7 @@ afterEach(() => { vi.resetAllMocks() })
 const signingIdentity = 'Example Company (TEAMID1234)'
 const teamId = 'TEAMID1234'
 const environment = {
-  DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE,
+  DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE, DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal.test:8080',
   DSH_DESKTOP_APP_ID: 'com.example.desktop', DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
   DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN: 'https://policy.example.com',
   DOWNLOAD_PROD_ORIGIN: 'https://updates.example.com',

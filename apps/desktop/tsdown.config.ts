@@ -37,8 +37,12 @@ const clientVersionDefine = {
   'process.env.DSH_TIANJIAN_GATEWAY_URL': JSON.stringify(process.env.DSH_TIANJIAN_GATEWAY_URL?.trim() ?? ''),
 }
 
-/** Dialog assets copied next to the main bundle (shell documents read them through the shell protocol). */
-const SHELL_ASSET_FILES = ['design-platform.css', 'brand-font.css', 'montserrat-regular.woff2', 'montserrat-light.woff2', 'montserrat-medium.woff2', 'Montserrat-OFL.txt'] as const
+/**
+ * Dialog stylesheet copied next to the main bundle (shell documents read it
+ * through the shell protocol). The welcome renderer is gone (spec #126), so the
+ * brand font sheet and its WOFF2/license files are no longer shipped.
+ */
+const SHELL_ASSET_FILES = ['design-platform.css'] as const
 
 export default defineConfig([
   {

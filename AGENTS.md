@@ -2,9 +2,9 @@
 
 DeepSeek Harness is an all-plugin Cordis agent harness. Read [docs/architecture.md](docs/architecture.md) before changing `packages/`; follow [docs/AGENTS.md](docs/AGENTS.md) for documentation.
 
-## TianJian fork isolation
+## TianJian fork
 
-This checkout serves the TianJian fork. The integration branch is `tj/desktop` (the rebuilt line; `tj/rebuild` was its rebuild-phase name, renamed at cutover). The pre-cutover line is kept as `tj/desktop-legacy`. Both `tj/desktop` and `tj/desktop-legacy` are guarded: on the main checkout, non-merge commits directly on either are allowed only for release, version-bump, and upstream-follow operations with `TJ_ALLOW_DIRECT_TJ_COMMIT=1`; shell edits happen in a `tj/wip-*` linked worktree and merge back. `scripts/tj-guards/fork-discipline.mjs` runs first in `pre-commit`, enforcing the list and failing closed on undeterminable Git state. This section is the single source of truth for the policy and protected set: update it with the guard's `PROTECTED_BRANCHES` when renaming a line.
+`tj/desktop` and `tj/desktop-legacy` are protected by `scripts/tj-guards/fork-discipline.mjs`; direct non-merge commits in the main checkout need `TJ_ALLOW_DIRECT_TJ_COMMIT=1`; shell edits use `tj/wip-*` worktrees.
 
 ## Pre-stable APIs and released Session data
 
@@ -16,9 +16,71 @@ Record each externally perceptible breaking change immediately in an [upgrade gu
 
 ## Repository layout
 
-`vendor/` holds vendored Cordis ([README](vendor/README.md)); `packages/` holds `@deepseek-ai/dsh-<pkg>` workspaces at `packages/<group>/<pkg>/`, with the authoritative group map in [packages/README.md](packages/README.md); the other top-level trees are `python/`, `native/`, `benchmarks/`, `.agents/`, `docs/`, `scripts/`, and `website/`.
+```
+vendor/      Vendored Cordis (vendor/README.md)
+packages/    @deepseek-ai/dsh-<pkg> workspaces at packages/<group>/<pkg>/
+  core/                 agent/session API
+  api/                  remote BFF
+  typert/               type graphs
+  llm/                  model providers
+  shell/                command execution
+  subprocess/           child-process management
+  ssh/                  SSH execution providers
+  terminal/             persistent terminals
+  ptc-runtime/          PTC execution
+  sandbox/              process confinement
+  deliverables/         turn deliverables
+  fs/                   filesystem access
+  lsp/                  language servers
+  skill/                skill loading
+  web/                  search/fetch tools
+  computer-use/         computer interaction
+  browser-use/          browser interaction
+  compaction/           context compaction
+  context/              request context
+  subagent/             delegated agents
+  team/                 shared task coordination
+  jobs/                 background jobs
+  bundle/               profile bundles
+  workflow/             workflow execution
+  todo/                 todo_write tool
+  plan/                 logged planning
+  goal/                 session goals
+  schedule/             scheduled follow-ups
+  preset/               agent composition
+  guard/                loop/tool guards
+  extensions/           runtime self-modification
+  session/              durable sessions
+  session-query/        browsing/search/export
+  attachment/           binary attachments
+  spill/                output spill
+  storage/              non-session storage
+  workspace/            workspace entities
+  feedback/             human feedback
+  identity/             anonymous identity
+  settings/             user settings
+  credentials/          credentials/authorization
+  account/              DeepSeek
+  acp/                  automation-only ACP
+  interaction/          human interaction
+  boot/                 application boot
+  sdk/                  JSON-RPC SDK
+  host/                 GUI host
+  client/               GUI client
+  mcp/                  external tools
+  experimental/         evaluated capabilities without a product-support commitment
+  test-support/         test infrastructure
+  util/                 zero-dependency utilities
+python/      Python SDK/runtime (python/README.md)
+native/      @deepseek-ai/node-addon-system source (native/README.md)
+benchmarks/  performance gates
+.agents/     Agent workflows/notes
+docs/        Documentation (docs/AGENTS.md)
+scripts/     gates and generators
+website/     VitePress documentation projection
+```
 
-[Experimental status](packages/experimental/README.md#status) is independent of optional delivery; nonexperimental packages need product use or an explicit [classification](scripts/product-package-policy.ts).
+Package groups: [packages/README.md](packages/README.md). [Experimental status](packages/experimental/README.md#status) is independent of optional delivery; nonexperimental packages need product use or an explicit [classification](scripts/product-package-policy.ts).
 
 ## Commands
 
@@ -57,7 +119,7 @@ If a required `gh`, `pnpm`, build, test, or generator command fails because the 
 Before pushing, follow [dsh-pre-push-checks](.agents/skills/dsh-pre-push-checks/SKILL.md); report only commands run. After `gh stack sync`, validate immediately; do not merge before checks pass.
 
 - Match evidence to the surface: focused behavior tests, model/user-output snapshots, `doc-sync` for docs, built smokes for published paths, and real-API e2e for providers.
-- Never default to the full suite or repeat a passing check for commit or push. CI owns exhaustive coverage and the platform matrix; rehearse all locally only by explicit request, for CI diagnosis, or for an irreducibly repository-wide change.
+- Never default to the full suite or repeat a passing check. CI owns exhaustive coverage and the platform matrix; rehearse locally only on request, for CI diagnosis, or for an irreducibly repository-wide change.
 - `test:coverage`, not `test`, is the CI coverage gate ([why](docs/testing.md)).
 - Develop with `build:artifacts`; before claiming completion, run `build:check` after the latest `build:artifacts`, or `build` ([layout](docs/development.md#typescript-project-layout)).
 - **Web browser automation and GIF recording:** launch with `pnpm dsh web --patch apps/web/tests/pin-browse-picker.overlay.yml` to use the [in-page directory picker](apps/web/tests/pin-browse-picker.overlay.yml); omit this override only when testing native picker behavior explicitly.
@@ -122,12 +184,12 @@ Everything compiles under `strict: true` with `noImplicitAny`; every remaining `
 
 Comments and docs state complete contracts and context, not reasoning transcripts. Use direct, concrete terms. Do not use metaphors. Before writing `contract`, `boundary`, or `shape`, ask whether a more exact term names the subject: write `response fields`, `JSON validation`, or `ESM exports` instead of `response shape`, `validation boundary`, or `module shape`. Keep `contract` for preconditions, postconditions, invariants, compatibility promises, and other obligations that callers, callees, implementers, providers, producers, or consumers rely on. Keep a literal process, wire, security, transaction, or lifecycle boundary. Do not narrate control flow or tests, preserve review history, or restate code. Keep behavior, failure, timing, ownership, and safe-use facts; link the rationale. Use [dsh-prose-standard](.agents/skills/dsh-prose-standard/SKILL.md) for decisions. Wire mechanically checkable invariants into an executed top-level gate and prove each changed acceptance path rejects an invalid case. Use narrow, justified exceptions instead of disabling a rule globally.
 
-Docs accompany every code change: update affected README and JSDoc contracts together. Routine bilingual work follows [docs/AGENTS.md](docs/AGENTS.md); only explicit user invocation may run `dsh-translate-docs`. Current-state prose, one physical line per paragraph, one home per fact, and word budgets live there.
+Docs accompany every code change: update affected README and JSDoc contracts together. Routine bilingual work follows [docs/AGENTS.md](docs/AGENTS.md); only explicit user invocation may run `dsh-translate-docs`. Those prose and budget rules live there.
 
 ## Editing these instructions
 
-`CLAUDE.md` symlinks `AGENTS.md` at root and `packages/`; edit the real file. Keep each rule self-contained while linking high-level docs. Condense when clarity survives; raise a `verify-doc-budgets` ceiling when the required content needs more space.
+`CLAUDE.md` symlinks `AGENTS.md` at root and `packages/`; edit the real file, keep each rule self-contained while linking high-level docs, and raise a `verify-doc-budgets` ceiling when required content needs more space.
 
 ## Vendoring policy
 
-`vendor/` packages are pinned source copies (manifest with upstream SHAs in [vendor/README.md](vendor/README.md)). Update via the sync procedure there; re-apply or retire the logged local modifications; rerun `pnpm run test && pnpm run build`.
+`vendor/` packages are pinned source copies (upstream SHAs in [vendor/README.md](vendor/README.md)); update via its sync procedure, re-apply or retire logged local modifications, and rerun `pnpm run test && pnpm run build`.

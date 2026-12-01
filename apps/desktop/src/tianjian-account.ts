@@ -17,7 +17,19 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 /** Gateway roles the account menu can render. */
-export type TianjianAccountRole = 'super-admin' | 'org-admin' | 'user'
+export const TIANJIAN_ROLES = ['super-admin', 'org-admin', 'user'] as const
+
+/** Gateway role the account menu can render. */
+export type TianjianAccountRole = typeof TIANJIAN_ROLES[number]
+
+/**
+ * Whether a value is a gateway role this product renders.
+ * @param value - a value from parsed JSON or an RPC payload.
+ * @returns true only for one of {@link TIANJIAN_ROLES}.
+ */
+export function isTianjianAccountRole(value: unknown): value is TianjianAccountRole {
+  return typeof value === 'string' && (TIANJIAN_ROLES as readonly string[]).includes(value)
+}
 
 /** Signed-in identity rendered by the workbench account menu. */
 export interface TianjianAccountInfo {
@@ -47,19 +59,17 @@ export interface TianjianAccountBridge {
 /** Identity cache file inside the Electron user-data directory. */
 export const TIANJIAN_ACCOUNT_CACHE_FILE = 'tianjian-account.json'
 
-const ROLES: readonly string[] = ['super-admin', 'org-admin', 'user']
-
-/** Validate the cached identity shape (unknown files are ignored, not trusted). */
+/** Validate the cached identity fields (unknown files are ignored, not trusted). */
 function parseAccount(value: unknown): TianjianAccountInfo | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   const candidate = value as Record<string, unknown>
   if (typeof candidate.username !== 'string' || candidate.username === '') return undefined
   if (candidate.displayName !== null && typeof candidate.displayName !== 'string') return undefined
-  if (typeof candidate.role !== 'string' || !ROLES.includes(candidate.role)) return undefined
+  if (!isTianjianAccountRole(candidate.role)) return undefined
   return {
     username: candidate.username,
     displayName: candidate.displayName,
-    role: candidate.role as TianjianAccountRole,
+    role: candidate.role,
   }
 }
 

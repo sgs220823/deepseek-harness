@@ -75,7 +75,7 @@ async function mounted(
   })
   ctx.provide('webApp', { getAdvertisedUrl: () => advertisedUrl })
   await ctx.plugin(Connection, { trustedHosts: ['pair.test', 'other.test', '192.0.2.40'] })
-  const token = withToken ? ctx.plugin(Token, { cookieMaxAgeDays: 30 }) : undefined
+  const token = withToken ? ctx.plugin(Token, { cookieMaxAgeDays: 30, tianjianSessionSecret: '' }) : undefined
   await token?.await()
   const routes: (WebRoute | WebResourceRoute)[] = []
   const register = ctx.webServer.register.bind(ctx.webServer)
