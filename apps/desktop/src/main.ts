@@ -57,7 +57,8 @@ import {
   readTianjianSessionToken,
 } from './tianjian-login-window.ts'
 import { TianjianSessionController, probeTianjianSession } from './tianjian-session.ts'
-import { seedTianjianProfilePatch } from './tianjian-profile.ts'
+import { resolveTianjianWebPluginEntry, seedTianjianProfilePatch } from './tianjian-profile.ts'
+import type { TianjianAccountInfo } from './tianjian-account.ts'
 import { DesktopUpdateJournal } from './update-journal.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
 import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './update-schedule.ts'
@@ -391,10 +392,12 @@ async function main(): Promise<void> {
   // time (packaged builds fail fast without it; development falls back to the
   // local dev gateway). The login window and session probe only ever use it.
   const gatewayOrigin = resolveTianjianGatewayOrigin(process.env.DSH_TIANJIAN_GATEWAY_URL, app.isPackaged)
-  // TianJian desktop profile: the first creation disables the official DeepSeek
-  // LLM/account rows; the Host's initProfile leaves the owner-controlled patch
-  // untouched afterwards (the seeded file already exists).
-  seedTianjianProfilePatch(paths.profile)
+  // TianJian desktop profile (spec #126, ticket #132): first creation disables the
+  // official DeepSeek LLM/account rows and inserts the shared `tianjian-web`
+  // account-menu plugin; the seed runs under the project manager's profile lock.
+  const tianjianWebPluginEntry = resolveTianjianWebPluginEntry(
+    app.isPackaged, process.resourcesPath, process.env.DSH_TIANJIAN_WEB_PLUGIN_DIR,
+  )
   // Dock and Finder launches inherit only launchd's environment; every Host shares one login-shell read.
   const loginShellRead = new AbortController()
   // The probe runs in its own process group, which outlives Desktop unless the read is aborted.
@@ -500,6 +503,9 @@ async function main(): Promise<void> {
   // account/welcome flow.
   let tianjianBackend: TianjianBackend | undefined
   let sessionController: TianjianSessionController | undefined
+  // Ticket #132: identity from the last successful desktop-config push, served to
+  // the workbench account menu through the preload bridge; cleared on sign-out.
+  let tianjianAccount: TianjianAccountInfo | undefined
   let reportedLaunch = false
   let analyticsEnabled = false
   const track = async <K extends keyof ProductEventMap>(eventName: K, attributes: ProductEventMap[K]): Promise<void> => {
@@ -537,6 +543,20 @@ async function main(): Promise<void> {
     })
     navigation = next
     return next.promise
+  }
+  /**
+   * Sign out with the application-menu effect (ticket #132): clear the session
+   * cookie, unset the credential reference, hide the workspace, and show the
+   * login window. The account menu reaches this through the preload bridge, so
+   * both entries share one effect. The next workspace entry reloads the document
+   * so the shared account menu re-reads the next account's identity.
+   */
+  const signOutTianjian = async (): Promise<void> => {
+    if (sessionController === undefined) return
+    tianjianAccount = undefined
+    enteredWorkspace = false
+    navigation = undefined
+    await sessionController.signOut().catch((error: unknown) => { console.error(error) })
   }
   const platformView = new DesktopPlatformView(join(app.getAppPath(), 'lib', 'preload-platform-account.cjs'),
     () => locale.id === 'zh-CN' ? 'zh_CN' : 'en_US', process.platform === 'win32' ? 'win32' : 'darwin',
@@ -585,6 +605,17 @@ async function main(): Promise<void> {
             if (backend === undefined) throw new Error('desktop tianjian: backend unavailable')
             const config = await backend.fetchDesktopConfig(token)
             await backend.applyConfiguration(token, config)
+            // Ticket #132: the account menu reads this identity; the config push
+            // above must succeed before the workspace can claim a signed-in account.
+            tianjianAccount = {
+              username: config.account.username,
+              displayName: config.account.display_name,
+              role: config.account.role,
+            }
+            // The workspace document may already be loaded (cold start navigates
+            // before the session probe); the next entry must load it again so the
+            // shared account menu re-reads this identity through the preload bridge.
+            navigation = undefined
           },
           showLogin: async () => {
             const window = await showTianjianLogin()
@@ -700,7 +731,10 @@ async function main(): Promise<void> {
     startup ??= (async () => {
       await navigateMain(applicationUrl)
       await backend.start(async () => {
-        await Promise.all([manager.applyRelease(), prepareHostEnvironment()])
+        await Promise.all([
+          manager.applyRelease(() => { seedTianjianProfilePatch(paths.profile, tianjianWebPluginEntry) }),
+          prepareHostEnvironment(),
+        ])
       })
       if (backend.host !== undefined) await openInitialWindow()
       if (backend.host !== undefined) updateJournal?.action('workspace-ready')
@@ -994,6 +1028,17 @@ async function main(): Promise<void> {
     // that plugin, and answering false keeps the official API-key onboarding path
     // closed even if a user profile patch re-enables it.
     return false
+  })
+  // Workbench account menu (ticket #132): the shared `tianjian-web` browser half
+  // reads the shell's identity and signs out through the shell, because the
+  // application document has no gateway origin to call same-origin HTTP.
+  ipcMain.handle(DESKTOP_IPC.tianjianAccountRead, (event) => {
+    assertProductSender(event)
+    return tianjianAccount ?? null
+  })
+  ipcMain.handle(DESKTOP_IPC.tianjianAccountSignOut, async (event) => {
+    assertProductSender(event)
+    await signOutTianjian()
   })
   const fromProductDocument = (event: IpcMainEvent): boolean => {
     const window = mainWindow
@@ -1289,6 +1334,10 @@ async function main(): Promise<void> {
     ] : [],
     { role: 'toggleDevTools', label: currentDesktopLocale().messages.toggleDevToolsMenu },
     { type: 'separator' },
+    // TianJian session (ticket #132): explicit sign-out supports shared machines;
+    // it clears the gateway session cookie and credential reference, then shows the
+    // login window again without touching the local instance or pushed providers.
+    { label: currentDesktopLocale().messages.signOutMenu, click: () => { void signOutTianjian() } },
     ...hideCommands,
     { role: 'quit', ...(darwin ? { label: currentDesktopLocale().messages.quitApplication }
       : process.platform === 'win32' ? { label: currentDesktopLocale().messages.exitApplication } : {}) },

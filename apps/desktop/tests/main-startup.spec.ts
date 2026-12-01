@@ -222,12 +222,13 @@ const harness = await vi.hoisted(async () => {
     return Response.json({})
   })
   const readLocalePreference = vi.fn(async (): Promise<string | null> => null)
-  const fetchDesktopConfig = vi.fn(async () => ({
+  const desktopConfig = () => ({
     version: 1,
     account: { id: 1, username: 'admin', display_name: null, role: 'super-admin' },
     gateway: { origin: 'http://gateway.internal.test:8080' },
     llm: { providers: {}, defaultModel: { route: 'tianjian', model: 'deepseek-v4-flash' } },
-  }) as never)
+  })
+  const fetchDesktopConfig = vi.fn(async () => desktopConfig())
   const applyConfiguration = vi.fn(async () => {})
   const unsetGatewayToken = vi.fn(async () => {})
   const nativeTheme = new class extends EventEmitter {
@@ -274,7 +275,11 @@ const harness = await vi.hoisted(async () => {
     openExternal: vi.fn(async () => {}),
     showItemInFolder: vi.fn(),
     protocolHandle: vi.fn<(scheme: string, handler: (request: Request) => Response | Promise<Response>) => void>(),
-    applyRelease: vi.fn(() => { preparing.resolve(); return prepared.promise }),
+    applyRelease: vi.fn((seed?: (profileDir: string) => void) => {
+      seed?.('desktop-test-profile')
+      preparing.resolve()
+      return prepared.promise
+    }),
     disableAllPlugins: vi.fn(async () => {
       pluginsEnabled = false
       return 'desktop-test-profile/cordis.patch.yml.bak-1789555200000'
@@ -301,7 +306,7 @@ const harness = await vi.hoisted(async () => {
         return Response.json({})
       })
       readLocalePreference.mockReset().mockResolvedValue(null)
-      fetchDesktopConfig.mockReset()
+      fetchDesktopConfig.mockReset().mockImplementation(async () => desktopConfig())
       applyConfiguration.mockReset().mockResolvedValue(undefined)
       unsetGatewayToken.mockReset().mockResolvedValue(undefined)
       windows.length = 0
@@ -401,8 +406,11 @@ vi.mock('../src/project-manager.ts', () => ({
 
   },
 }))
-const profileSeed = vi.hoisted(() => ({ seed: vi.fn<(profileDir: string) => boolean>(() => false) }))
-vi.mock('../src/tianjian-profile.ts', () => ({ seedTianjianProfilePatch: profileSeed.seed }))
+const profileSeed = vi.hoisted(() => ({ seed: vi.fn<(profileDir: string, pluginEntry?: string) => boolean>(() => false) }))
+vi.mock('../src/tianjian-profile.ts', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/tianjian-profile.ts')>(),
+  seedTianjianProfilePatch: profileSeed.seed,
+}))
 vi.mock('../src/host-process.ts', async importOriginal => ({
   ...await importOriginal<typeof import('../src/host-process.ts')>(), DesktopHostProcess: harness.FakeHost,
 }))
@@ -911,6 +919,7 @@ describe('desktop main startup', () => {
       ...platform === 'linux' ? [] : [messages.cliCommandMenu],
       'separator', ...packaged ? [] : [messages.reloadPageMenu, messages.restartAppHostMenu],
       messages.toggleDevToolsMenu, 'separator',
+      messages.signOutMenu,
       ...platform === 'darwin' ? [messages.hideApplication, messages.hideOtherApplications, messages.showAllApplications, 'separator'] : [],
       'quit',
     ])
@@ -1450,7 +1459,7 @@ describe('desktop main startup', () => {
     expect(() => handler(event, 'application', NaN, 34)).toThrow('invalid popup request')
     const application = handler(event, 'application', 48, 34)
     expect(harness.menu.buildFromTemplate.mock.lastCall![0].map(item => item.label ?? item.type)).toEqual([
-      '关于 DeepSeek Harness', 'separator', '设置…', 'separator', '检查更新…', '管理 dsh 命令…', 'separator', zh.toggleDevToolsMenu, 'separator', '退出',
+      '关于 DeepSeek Harness', 'separator', '设置…', 'separator', '检查更新…', '管理 dsh 命令…', 'separator', zh.toggleDevToolsMenu, 'separator', zh.signOutMenu, '退出',
     ])
     expect(harness.popup.mock.lastCall![0]).toMatchObject({ window, x: 48, y: 34 })
     expect(harness.popup.mock.lastCall![0].callback).toBeTypeOf('function')
@@ -1498,8 +1507,8 @@ describe('desktop main startup', () => {
       : undefined)
     const application = template[0]!.submenu as MenuItemConstructorOptions[]
     expect(application.filter(item => item.visible !== false).map(describeItem)).toEqual(platform === 'darwin'
-      ? ['about', 'separator', en.settingsMenu, 'separator', en.checkUpdatesMenu, en.cliCommandMenu, 'separator', 'toggleDevTools', 'separator', 'hide', 'hideOthers', 'unhide', 'separator', 'quit']
-      : ['about', 'separator', en.settingsMenu, 'separator', en.checkUpdatesMenu, 'separator', 'toggleDevTools', 'separator', 'quit'])
+      ? ['about', 'separator', en.settingsMenu, 'separator', en.checkUpdatesMenu, en.cliCommandMenu, 'separator', 'toggleDevTools', 'separator', en.signOutMenu, 'hide', 'hideOthers', 'unhide', 'separator', 'quit']
+      : ['about', 'separator', en.settingsMenu, 'separator', en.checkUpdatesMenu, 'separator', 'toggleDevTools', 'separator', en.signOutMenu, 'quit'])
     expect(harness.menu.setApplicationMenu).toHaveBeenCalledOnce()
   })
 
@@ -1625,7 +1634,8 @@ describe('desktop main startup', () => {
     expect(settled).toBe(false)
     harness.hosts[0]!.ready.resolve()
     await expect(boot).resolves.toEqual({ injections: [], streamBaseUrl: 'http://127.0.0.1:3080' })
-    expect(harness.windows[0]!.urls).toEqual(['dsh-app://app/'])
+    // The signed-in config push reloads the document so the account menu re-reads its identity.
+    expect(harness.windows[0]!.urls).toEqual(['dsh-app://app/', 'dsh-app://app/'])
   })
 
   it('retains macOS native editing actions on right-click and only copy for selected read-only text', async () => {
@@ -3035,7 +3045,8 @@ describe('desktop main startup', () => {
       expect(console.info).not.toHaveBeenCalled()
     }
     expect(harness.dialog.showMessageBox).toHaveBeenCalledOnce()
-    expect(harness.windows[0]!.urls).toEqual(['dsh-app://app/'])
+    // The signed-in config push reloads the document so the account menu re-reads its identity.
+    expect(harness.windows[0]!.urls).toEqual(['dsh-app://app/', 'dsh-app://app/'])
   })
 
   it('creates the Host only after the login-shell read and ends the read on quit', async () => {
@@ -3093,7 +3104,8 @@ describe('desktop main startup', () => {
     expect(harness.analytics).toHaveBeenCalledExactlyOnceWith({ eventName: 'desktop_app_launch', timestamp: Date.now(), attributes: {} })
     expect(harness.hosts[0]!.start).toHaveBeenCalledExactlyOnceWith()
     expect(harness.windows).toHaveLength(1)
-    expect(window.urls).toEqual(['dsh-app://app/'])
+    // The signed-in config push reloads the document so the account menu re-reads its identity.
+    expect(window.urls).toEqual(['dsh-app://app/', 'dsh-app://app/'])
   })
 
   it('prepares an independent plugin profile for the unpackaged Host', async () => {
@@ -3118,11 +3130,23 @@ describe('desktop main startup', () => {
     expect(harness.dialog.showErrorBox).not.toHaveBeenCalled()
   })
 
-  it('seeds the TianJian desktop profile patch before preparing the profile', async () => {
+  it('seeds the TianJian desktop profile patch inside profile preparation', async () => {
     await import('../src/main.ts')
     await harness.preparing.promise
-    expect(profileSeed.seed).toHaveBeenCalledExactlyOnceWith('desktop-test-profile')
-    expect(profileSeed.seed.mock.invocationCallOrder[0]!).toBeLessThan(harness.applyRelease.mock.invocationCallOrder[0]!)
+    // Packaged builds insert the plugin copied under the application resources.
+    expect(profileSeed.seed).toHaveBeenCalledExactlyOnceWith('desktop-test-profile',
+      join('desktop-test-resources', 'tianjian-plugins', 'tianjian-web', 'src', 'host.ts'))
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+  })
+
+  it('inserts the development tianjian-web plugin directory when configured', async () => {
+    harness.app.isPackaged = false
+    vi.stubEnv('DSH_TIANJIAN_WEB_PLUGIN_DIR', ' D:/project/DSH/tianjian/web ')
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    expect(profileSeed.seed).toHaveBeenCalledExactlyOnceWith('desktop-test-profile',
+      join('D:/project/DSH/tianjian/web', 'src', 'host.ts'))
     harness.prepared.resolve()
     await harness.hostStarted.promise
   })
@@ -3232,6 +3256,52 @@ describe('desktop main startup', () => {
     expect(mainWindow.destroyed).toBe(false)
     // The pre-login document is reloaded with the signed-in session.
     expect(mainWindow.urls).toEqual(['dsh-app://app/', 'dsh-app://app/'])
+  })
+
+  it('signs out from the application menu, clears the session and credential, and replays the next account', async () => {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const mainWindow = harness.windows[0]!
+    harness.hosts[0]!.ready.resolve()
+    await vi.waitFor(() => { expect(mainWindow.show).toHaveBeenCalledOnce() })
+    // The cold-start config push exposes the signed-in identity to the workbench
+    // and reloads the document so the account menu re-reads it.
+    expect(invoke(DESKTOP_IPC.tianjianAccountRead, 'app')).toEqual({
+      username: 'admin', displayName: null, role: 'super-admin',
+    })
+    expect(mainWindow.urls).toEqual(['dsh-app://app/', 'dsh-app://app/'])
+    // Sign-out must not re-enter through the login poll until a fresh session lands.
+    harness.loginSession.cookies.get.mockResolvedValue([])
+    const signOut = applicationMenuItems().find(item => item.label === en.signOutMenu)
+    expect(signOut).toBeDefined()
+    ;(signOut!.click as () => void)()
+    await vi.waitFor(() => { expect(harness.unsetGatewayToken).toHaveBeenCalledOnce() })
+    expect(harness.loginSession.cookies.remove).toHaveBeenCalledWith('http://gateway.internal.test:8080', 'tj_session')
+    expect(mainWindow.hide).toHaveBeenCalled()
+    expect(harness.app.quit).not.toHaveBeenCalled()
+    // The login window replaces the hidden workspace; the instance keeps running
+    // and the pushed providers stay untouched.
+    await vi.waitFor(() => { expect(harness.windows).toHaveLength(2) })
+    expect(harness.windows[1]!.urls).toEqual(['http://gateway.internal.test:8080/login'])
+    expect(invoke(DESKTOP_IPC.tianjianAccountRead, 'app')).toBeNull()
+    expect(harness.applyConfiguration).toHaveBeenCalledOnce()
+    // The next login replays the whole configuration and exposes the new identity.
+    harness.fetchDesktopConfig.mockResolvedValueOnce({
+      version: 1,
+      account: { id: 2, username: 'investigator', display_name: '张警官', role: 'user' },
+      gateway: { origin: 'http://gateway.internal.test:8080' },
+      llm: { providers: {}, defaultModel: { route: 'tianjian', model: 'deepseek-v4-flash' } },
+    } as never)
+    harness.loginSession.cookies.get.mockResolvedValue([{ name: 'tj_session', value: 'fresh-token' }])
+    await vi.advanceTimersByTimeAsync(600)
+    await vi.waitFor(() => { expect(harness.applyConfiguration).toHaveBeenCalledTimes(2) })
+    await vi.waitFor(() => { expect(mainWindow.show).toHaveBeenCalledTimes(2) })
+    expect(harness.fetchDesktopConfig).toHaveBeenLastCalledWith('fresh-token')
+    expect(invoke(DESKTOP_IPC.tianjianAccountRead, 'app')).toEqual({
+      username: 'investigator', displayName: '张警官', role: 'user',
+    })
   })
 
   it('does not enter the workspace when the user closes the login window during the handoff', async () => {

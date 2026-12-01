@@ -75,6 +75,19 @@ describe('desktop external plugin profile', () => {
     expect(lstatSync(path).isDirectory()).toBe(true)
     expect(lstatSync(join(profile, 'node_modules/plugin')).isDirectory()).toBe(true)
   })
+  it('runs the profile seed inside the preparation lock before the Host patch template', async () => {
+    const { manager } = setup()
+    let lockHeld = false
+    await manager.applyRelease((profileDir) => {
+      // The seed owns the profile directory only while preparation holds its lock.
+      lockHeld = existsSync(join(profileDir, 'lock'))
+      writeFileSync(join(profileDir, 'cordis.patch.yml'), '- id: seeded\n')
+    })
+    expect(lockHeld).toBe(true)
+    expect(existsSync(join(manager.paths.profile, 'lock'))).toBe(false)
+    // initProfile sees the seeded patch and keeps it (owner-controlled later).
+    expect(readFileSync(join(manager.paths.profile, 'cordis.patch.yml'), 'utf8')).toBe('- id: seeded\n')
+  })
   it('reuses plugin files without scanning manifests and can disable them', async () => {
     const { manager } = setup()
     await manager.applyRelease()

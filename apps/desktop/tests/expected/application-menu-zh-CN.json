@@ -31,6 +31,9 @@
     "type": "separator"
   },
   {
+    "label": "退出登录"
+  },
+  {
     "role": "hide",
     "label": "隐藏 DeepSeek Harness"
   },

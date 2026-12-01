@@ -2,8 +2,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { loadDesktopPackageEnvironment, localMacOSPackageEnvironment, resolveTianjianGatewayUrl, validateDesktopPackageEnvironment } from '../scripts/desktop-package-environment.mjs'
+import { loadDesktopPackageEnvironment, localMacOSPackageEnvironment, resolveTianjianGatewayUrl, resolveTianjianWebPluginDir, validateDesktopPackageEnvironment } from '../scripts/desktop-package-environment.mjs'
 import { resolveWindowsPackageSettings } from '../scripts/windows-package-settings.mjs'
+import { TIANJIAN_GATEWAY_ORIGIN_CASES } from './fixtures/tianjian-gateway-cases.ts'
 
 const WINDOWS = { platform: 'win32', arch: 'x64' } as const
 const MACOS = { platform: 'darwin', arch: 'arm64' } as const
@@ -26,11 +27,11 @@ describe('TianJian gateway release setting (spec #126)', () => {
   it('requires a bare http(s) origin in every packaging mode', () => {
     expect(() => resolveTianjianGatewayUrl({})).toThrow(/DSH_TIANJIAN_GATEWAY_URL is required/u)
     expect(() => resolveTianjianGatewayUrl({ DSH_TIANJIAN_GATEWAY_URL: '   ' })).toThrow(/DSH_TIANJIAN_GATEWAY_URL is required/u)
-    expect(() => resolveTianjianGatewayUrl({ DSH_TIANJIAN_GATEWAY_URL: 'not a url' })).toThrow(/not a valid URL/u)
-    expect(() => resolveTianjianGatewayUrl({ DSH_TIANJIAN_GATEWAY_URL: 'ftp://gateway.internal:8080' })).toThrow(/bare gateway origin/u)
-    expect(() => resolveTianjianGatewayUrl({ DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal:8080/login' })).toThrow(/bare gateway origin/u)
-    expect(() => resolveTianjianGatewayUrl({ DSH_TIANJIAN_GATEWAY_URL: 'http://user:secret@gateway.internal:8080' })).toThrow(/bare gateway origin/u)
-    expect(resolveTianjianGatewayUrl({ DSH_TIANJIAN_GATEWAY_URL: ' http://gateway.internal:8080/ ' })).toBe('http://gateway.internal:8080')
+  })
+
+  it.each(TIANJIAN_GATEWAY_ORIGIN_CASES)('matches the shared runtime fixture: $value', ({ value, origin, error }) => {
+    if (origin !== undefined) expect(resolveTianjianGatewayUrl({ DSH_TIANJIAN_GATEWAY_URL: value })).toBe(origin)
+    else expect(() => resolveTianjianGatewayUrl({ DSH_TIANJIAN_GATEWAY_URL: value })).toThrow(error)
   })
 
   it('loads the gateway origin from the platform release file', async () => {
@@ -38,6 +39,23 @@ describe('TianJian gateway release setting (spec #126)', () => {
       await writeFile(join(directory, '.env.windows'), 'DSH_TIANJIAN_GATEWAY_URL=http://gateway.internal.example:8080\n')
       expect(loadDesktopPackageEnvironment('win32', {}, directory).DSH_TIANJIAN_GATEWAY_URL)
         .toBe('http://gateway.internal.example:8080')
+    })
+  })
+
+  it('keeps the gateway origin and plugin directory in machine presets', async () => {
+    await withDirectory(async (directory) => {
+      await mkdir(join(directory, 'presets'))
+      await writeFile(join(directory, 'presets', 'test.env'), [
+        'DSH_DESKTOP_AUTO_UPDATE_ENV=test',
+        'DSH_TIANJIAN_GATEWAY_URL=http://gateway.internal.example:8080',
+        `DSH_TIANJIAN_WEB_PLUGIN_DIR=${join(directory, 'web')}`,
+        '',
+      ].join('\n'))
+      const loaded = loadDesktopPackageEnvironment('win32', {
+        DSH_PACKAGING_CONFIG_DIR: directory, DSH_PACKAGING_PRESET: 'test',
+      }, directory, { unsigned: true })
+      expect(loaded.DSH_TIANJIAN_GATEWAY_URL).toBe('http://gateway.internal.example:8080')
+      expect(loaded.DSH_TIANJIAN_WEB_PLUGIN_DIR).toBe(join(directory, 'web'))
     })
   })
 })
@@ -406,5 +424,29 @@ it.each(['', '0', '9', 'invalid'])('rejects unsupported workflow ZIP choice %j',
     await writeFile(join(directory, '.env.macos'), '')
     expect(() => loadDesktopPackageEnvironment('darwin', { PACKAGE_MACOS_ZIP_COMPRESSION_LEVEL: level }, directory))
       .toThrow('workflow ZIP compression must be 3 or 7')
+  })
+})
+
+describe('shared workbench plugin release setting (spec #126, ticket #132)', () => {
+  it('is optional: an unset or blank setting ships a build without the plugin', () => {
+    expect(resolveTianjianWebPluginDir({})).toBeUndefined()
+    expect(resolveTianjianWebPluginDir({ DSH_TIANJIAN_WEB_PLUGIN_DIR: '  ' })).toBeUndefined()
+  })
+
+  it('requires an absolute directory with the three packaged pieces', async () => {
+    await withDirectory(async (root) => {
+      expect(() => resolveTianjianWebPluginDir({ DSH_TIANJIAN_WEB_PLUGIN_DIR: 'relative/web' }))
+        .toThrow(/absolute directory/u)
+      expect(() => resolveTianjianWebPluginDir({ DSH_TIANJIAN_WEB_PLUGIN_DIR: root }))
+        .toThrow(/missing package\.json/u)
+      await writeFile(join(root, 'package.json'), '{}')
+      await mkdir(join(root, 'src'), { recursive: true })
+      await writeFile(join(root, 'src', 'host.ts'), '')
+      expect(() => resolveTianjianWebPluginDir({ DSH_TIANJIAN_WEB_PLUGIN_DIR: root }))
+        .toThrow(/missing dist[\\/]client\.js/u)
+      await mkdir(join(root, 'dist'), { recursive: true })
+      await writeFile(join(root, 'dist', 'client.js'), '')
+      expect(resolveTianjianWebPluginDir({ DSH_TIANJIAN_WEB_PLUGIN_DIR: root })).toBe(root)
+    })
   })
 })

@@ -128,6 +128,31 @@ it('exposes a directory picker only to the local application document', async ()
   }
 })
 
+it('exposes the TianJian account bridge only to the local application document', async () => {
+  vi.stubGlobal('location', new URL('dsh-app://app/'))
+  await import('../src/preload-app.ts')
+  const api = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === '__DSH_TIANJIAN_ACCOUNT__')?.[1] as {
+    read(): Promise<unknown>
+    signOut(): Promise<void>
+  }
+  expect(api).toBeDefined()
+  const account = { username: 'admin', displayName: null, role: 'super-admin' }
+  electron.ipcRenderer.invoke.mockResolvedValueOnce(account).mockResolvedValueOnce(undefined)
+  await expect(api.read()).resolves.toEqual(account)
+  await api.signOut()
+  expect(electron.ipcRenderer.invoke.mock.calls).toEqual([
+    [DESKTOP_IPC.tianjianAccountRead],
+    [DESKTOP_IPC.tianjianAccountSignOut],
+  ])
+  for (const url of ['dsh-app://shell/startup.html', 'https://example.com/']) {
+    vi.resetModules()
+    electron.contextBridge.exposeInMainWorld.mockClear()
+    vi.stubGlobal('location', new URL(url))
+    await import('../src/preload-app.ts')
+    expect(electron.contextBridge.exposeInMainWorld.mock.calls.some(([name]) => name === '__DSH_TIANJIAN_ACCOUNT__')).toBe(false)
+  }
+})
+
 it('reports host paths of picked files only to the local application document', async () => {
   vi.stubGlobal('location', new URL('dsh-app://app/'))
   await import('../src/preload-app.ts')

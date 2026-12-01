@@ -31,6 +31,9 @@
     "type": "separator"
   },
   {
+    "label": "Sign out"
+  },
+  {
     "role": "hide",
     "label": "Hide DeepSeek Harness"
   },
