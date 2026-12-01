@@ -4,13 +4,11 @@ DeepSeek Harness is an all-plugin Cordis agent harness. Read [docs/architecture.
 
 ## TianJian fork isolation
 
-This checkout serves the TianJian fork. The guarded integration branches are `tj/rebuild` (rebuild line) and `tj/desktop` (desktop line). On the main checkout, a non-merge commit directly on either branch is allowed only for release, version-bump, and upstream-follow operations with `TJ_ALLOW_DIRECT_TJ_COMMIT=1`; shell edits happen in a `tj/wip-*` linked worktree and merge back. `scripts/tj-guards/fork-discipline.mjs` runs first in `pre-commit` and enforces this list, failing closed when Git state is undeterminable. This section is the single source of truth for the policy and the protected set: update it together with the guard's `PROTECTED_BRANCHES` when a line is renamed (for example, `tj/desktop` becomes `tj/desktop-legacy` at cutover).
+This checkout serves the TianJian fork. `tj/rebuild` and `tj/desktop` are guarded integration branches: on the main checkout, non-merge commits directly on either are allowed only for release, version-bump, and upstream-follow operations with `TJ_ALLOW_DIRECT_TJ_COMMIT=1`; shell edits happen in a `tj/wip-*` linked worktree and merge back. `scripts/tj-guards/fork-discipline.mjs` runs first in `pre-commit`, enforcing the list and failing closed on undeterminable Git state. This section is the single source of truth for the policy and protected set: update it with the guard's `PROTECTED_BRANCHES` when renaming a line (e.g. `tj/desktop` → `tj/desktop-legacy` at cutover).
 
 ## Pre-stable APIs and released Session data
 
 Public APIs are pre-stable; update every consumer. Follow [version/status](docs/session-format-status.md) and [type acknowledgements](docs/cookbook/reviewing-persistence-type-changes.md). [Adjacent migration](.agents/notes/implemented/architecture/2026-08-31-released-session-format-migrations.md) may add a version-named successor but never move, overwrite, or delete committed generations; predecessors imply neither fallback nor downgrade support. SQLite uses monotonic `SCHEMA_VERSION`.
-
-Acknowledge [declared persistence-type changes](docs/cookbook/reviewing-persistence-type-changes.md).
 
 Record each externally perceptible breaking change immediately in an [upgrade guide](.agents/skills/dsh-create-upgrade-guide/SKILL.md).
 
@@ -18,71 +16,9 @@ Record each externally perceptible breaking change immediately in an [upgrade gu
 
 ## Repository layout
 
-```
-vendor/      Vendored Cordis (vendor/README.md)
-packages/    @deepseek-ai/dsh-<pkg> workspaces at packages/<group>/<pkg>/
-  core/                 agent/session API
-  api/                  remote BFF
-  typert/               type graphs
-  llm/                  model providers
-  shell/                command execution
-  subprocess/           child-process management
-  ssh/                  SSH execution providers
-  terminal/             persistent terminals
-  ptc-runtime/          PTC execution
-  sandbox/              process confinement
-  deliverables/         turn deliverables
-  fs/                   filesystem access
-  lsp/                  language servers
-  skill/                skill loading
-  web/                  search/fetch tools
-  computer-use/         computer interaction
-  browser-use/          browser interaction
-  compaction/           context compaction
-  context/              request context
-  subagent/             delegated agents
-  team/                 shared task coordination
-  jobs/                 background jobs
-  bundle/               profile bundles
-  workflow/             workflow execution
-  todo/                 todo_write tool
-  plan/                 logged planning
-  goal/                 session goals
-  schedule/             scheduled follow-ups
-  preset/               agent composition
-  guard/                loop/tool guards
-  extensions/           runtime self-modification
-  session/              durable sessions
-  session-query/        browsing/search/export
-  attachment/           binary attachments
-  spill/                output spill
-  storage/              non-session storage
-  workspace/            workspace entities
-  feedback/             human feedback
-  identity/             anonymous identity
-  settings/             user settings
-  credentials/          credentials/authorization
-  account/              DeepSeek
-  acp/                  automation-only ACP
-  interaction/          human interaction
-  boot/                 application boot
-  sdk/                  JSON-RPC SDK
-  host/                 GUI host
-  client/               GUI client
-  mcp/                  external tools
-  experimental/         evaluated capabilities without a product-support commitment
-  test-support/         test infrastructure
-  util/                 zero-dependency utilities
-python/      Python SDK/runtime (python/README.md)
-native/      @deepseek-ai/node-addon-system source (native/README.md)
-benchmarks/  performance gates
-.agents/     Agent workflows/notes
-docs/        Documentation (docs/AGENTS.md)
-scripts/     gates and generators
-website/     VitePress documentation projection
-```
+`vendor/` holds vendored Cordis ([README](vendor/README.md)); `packages/` holds `@deepseek-ai/dsh-<pkg>` workspaces at `packages/<group>/<pkg>/`, with the authoritative group map in [packages/README.md](packages/README.md); the other top-level trees are `python/`, `native/`, `benchmarks/`, `.agents/`, `docs/`, `scripts/`, and `website/`.
 
-Package groups: [packages/README.md](packages/README.md). [Experimental status](packages/experimental/README.md#status) is independent of optional delivery; nonexperimental packages need product use or an explicit [classification](scripts/product-package-policy.ts).
+[Experimental status](packages/experimental/README.md#status) is independent of optional delivery; nonexperimental packages need product use or an explicit [classification](scripts/product-package-policy.ts).
 
 ## Commands
 
