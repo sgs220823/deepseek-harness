@@ -24,7 +24,7 @@ export interface Config {
    * gateway's live check, so this instance validates signature and expiry only.
    * Unset or empty keeps the official launch-token flow unchanged.
    */
-  tianjianSessionSecret: string
+  tianjianSessionSecret?: string
 }
 
 /** Validate cookie lifetime before preparing the token implementation. */

@@ -1,5 +1,5 @@
 /** Decorative shield mark for the running Chat status (replaces the upstream whale). */
-import { SHIELD_OUTLINE_PATH } from '@deepseek-ai/dsh-client-ui-primitives'
+import { SHIELD_OUTLINE_PATH } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './ChatView.module.css'
 
 /**

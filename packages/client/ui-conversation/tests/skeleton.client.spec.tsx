@@ -436,8 +436,8 @@ function mount(
 
 describe('Hero chrome', () => {
   it('renders the hero headline and subline through the locale seat without the retired preview badge', () => {
-    const renderSlot = vi.fn<HeroShellProps['renderSlot']>(() => null)
-    const view = render(<HeroShell t={makeTranslate(en, commonEn)} renderSlot={renderSlot} />)
+    const renderSlot = vi.fn<(key: string, owner: object, opts?: { fallback?: ReactNode }) => ReactNode>(() => null)
+    const view = render(<HeroShell t={makeTranslate(en, commonEn)} renderSlot={renderSlot as never} />)
     expect(view.getByText('Let the evidence speak')).toBeTruthy()
     expect(view.getByText('Tell TianJian the case: search, compare, and write it up in one pass.')).toBeTruthy()
     expect(view.queryByText('Preview')).toBeNull()
