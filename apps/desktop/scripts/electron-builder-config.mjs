@@ -82,6 +82,11 @@ export function createElectronBuilderConfig(
   const receiverBase = `lib/native/${resolvedPlatform}-${resolvedArch}/frame-forwarding`
   const unpack = [`${receiverBase}.json`, '**/*.{node,dylib,dll,so,exe}', '**/*.so.*', '**/spawn-helper', '**/@vscode/ripgrep-*/bin/rg',
     `**/node_modules/@deepseek-ai/libreoffice-kit-${resolvedPlatform}-${resolvedArch}/**/*`,
+    // The Host package-asset route streams every client package's `./assets/*` export
+    // with fs.createReadStream. Electron's packed ASAR opens no file descriptor, so an
+    // in-archive asset fails the stream (ENOENT from the ASAR open) and kills the Host.
+    // Keep every published client asset on disk.
+    '**/node_modules/@deepseek-ai/dsh-client-*/lib/assets/**/*',
     // LaunchServices opens the Computer Use helper as an application, so every file of its bundles stays on disk.
     // Both architectures ship: they form one notarized payload whose manifest staging verifies as a whole.
     '**/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/**/*']
