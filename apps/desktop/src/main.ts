@@ -585,11 +585,6 @@ async function main(): Promise<void> {
             if (backend === undefined) throw new Error('desktop tianjian: backend unavailable')
             const config = await backend.fetchDesktopConfig(token)
             await backend.applyConfiguration(token, config)
-            // Only a pre-login document needs replacing: a cold start with a valid
-            // session has already loaded the workspace after the configuration push.
-            // The login window leaves the pre-login document in place, so the next
-            // workspace entry must load it again with the signed-in session.
-            if (loginWindow !== undefined) navigation = undefined
           },
           showLogin: async () => {
             const window = await showTianjianLogin()
@@ -599,7 +594,9 @@ async function main(): Promise<void> {
               close: () => { window.close() },
             }
           },
-          closeLogin: (window) => { window.close() },
+          // The controller enters the workspace before closing, and the entry
+          // itself closes the login window; only a surviving window is closed here.
+          closeLogin: (window) => { if (!window.isDestroyed()) window.close() },
           showLoginFailure: async error => await reportLoginUnavailable(error),
           enterWorkspace,
           leaveWorkspace: () => {
@@ -992,8 +989,10 @@ async function main(): Promise<void> {
   })
   ipcMain.handle(DESKTOP_IPC.onboardingApiKey, (event) => {
     assertProductSender(event)
-    // The official DeepSeek provider is disabled in the TianJian desktop profile:
-    // the workspace has no official API-key onboarding entry.
+    // Kept because the official ui-settings-account onboarding overlay still
+    // consumes `dshOnboarding.hasApiKey()`. The TianJian desktop profile disables
+    // that plugin, and answering false keeps the official API-key onboarding path
+    // closed even if a user profile patch re-enables it.
     return false
   })
   const fromProductDocument = (event: IpcMainEvent): boolean => {
@@ -1448,6 +1447,10 @@ async function main(): Promise<void> {
   const enterWorkspace = async ({ activate = true }: { activate?: boolean } = {}): Promise<void> => {
     if (quitting) return
     const window = mainWindow ?? createMainWindow()
+    // A login-window handoff leaves the pre-login document in place: the signed-in
+    // session exists only now, so this entry must load the document again instead
+    // of reusing the memoized pre-login navigation. Cold starts keep theirs.
+    if (loginWindow !== undefined) navigation = undefined
     await navigateMain(applicationUrl)
     if (isQuitting() || recovery.active || window.isDestroyed()) return
     if (process.platform === 'win32') window.setBackgroundColor(chromeFallbackFill())

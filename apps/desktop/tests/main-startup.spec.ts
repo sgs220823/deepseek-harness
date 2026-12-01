@@ -169,7 +169,6 @@ const harness = await vi.hoisted(async () => {
     readonly updateTasks = vi.fn(async (_action: 'inspect' | 'lock' | 'unlock') => false)
     readonly inspectQuit = vi.fn(async () => ({ activeTasks: false, scheduledTasks: false }))
     url = 'http://127.0.0.1:3080/'
-    fetch = vi.fn(async () => Response.json({ hasApiKey: true, writable: true, localePreference: null, themePreference: 'system' }))
     readonly ready = deferred()
     readonly exited = deferred()
     readonly stopping = deferred()
@@ -3226,6 +3225,37 @@ describe('desktop main startup', () => {
     await vi.advanceTimersByTimeAsync(600)
     await vi.waitFor(() => { expect(mainWindow.show).toHaveBeenCalledOnce() })
     expect(harness.applyConfiguration).toHaveBeenCalledOnce()
+    expect(loginWindow.destroyed).toBe(true)
+    // The successful handoff is not a user cancel: the login window's closed
+    // handler must observe the workspace entry first (no quit, main window kept).
+    expect(harness.app.quit).not.toHaveBeenCalled()
+    expect(mainWindow.destroyed).toBe(false)
+    // The pre-login document is reloaded with the signed-in session.
+    expect(mainWindow.urls).toEqual(['dsh-app://app/', 'dsh-app://app/'])
+  })
+
+  it('does not enter the workspace when the user closes the login window during the handoff', async () => {
+    harness.loginSession.cookies.get.mockResolvedValue([])
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    harness.hosts[0]!.ready.resolve()
+    await vi.waitFor(() => { expect(harness.windows).toHaveLength(2) })
+    const mainWindow = harness.windows[0]!
+    const loginWindow = harness.windows[1]!
+    const config = Promise.withResolvers<unknown>()
+    harness.fetchDesktopConfig.mockReturnValueOnce(config.promise as never)
+    harness.loginSession.cookies.get.mockResolvedValue([{ name: 'tj_session', value: 'fresh-token' }])
+    await vi.advanceTimersByTimeAsync(600)
+    expect(harness.fetchDesktopConfig).toHaveBeenCalledOnce()
+    // The user gives up while the configuration handoff is still in flight.
+    loginWindow.close()
+    config.resolve({})
+    await vi.advanceTimersByTimeAsync(0)
+    // The completed handoff is discarded: the workspace never opens and the
+    // destroyed login window is not closed again.
+    expect(mainWindow.show).not.toHaveBeenCalled()
     expect(loginWindow.destroyed).toBe(true)
   })
 

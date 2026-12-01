@@ -11,17 +11,26 @@
  *   - `unreachable` -> **no config writes**, enter the workspace (offline usable);
  *   no token -> show the login window.
  * - login-window polling: token appears -> `probe`:
- *   - `valid` -> push the configuration (all three steps) -> close the login
- *     window -> enter the workspace;
+ *   - `valid` -> push the configuration (all three steps) -> enter the
+ *     workspace -> close the login window (in that order: the shell's
+ *     window-closed handler must see the workspace entry, or a successful
+ *     programmatic close would be treated as a user cancel);
  *   - push failure -> **stay on the login window and retry** (the next poll reruns
  *     the whole handoff; no workspace);
  *   - `invalid` -> clear the cookie and keep waiting (the login page can retry).
+ *   A handoff whose result arrives after the user closed the login window, after
+ *   a replacement window opened, or after {@link dispose} is discarded: no
+ *   workspace entry and no close of an already-closed window.
  * - {@link signOut}: clear cookie + unset the token reference -> hide the
  *   workspace -> show the login window (instance stays alive, pushed providers
  *   stay untouched).
  * - the user closes the login window: polling stops and the shell applies its
  *   existing platform semantics (Windows quits, macOS drops the main window); the
  *   controller produces no further side effects.
+ *
+ * Failure semantics are entry-specific (spec #126 review): a cold-start replay
+ * failure only logs (`#108`: the local workspace stays usable), while a
+ * first-login handoff failure never opens the workspace (`#131` contract).
  * @module @deepseek-ai/dsh-desktop/tianjian-session
  */
 
@@ -185,7 +194,7 @@ export class TianjianSessionController {
     this.timer = undefined
   }
 
-  /** One poll: token appears -> probe -> push config -> enter the workspace. */
+  /** One poll: token appears -> probe -> push config -> enter the workspace -> close the login window. */
   private async poll(): Promise<void> {
     this.timer = undefined
     if (this.disposed || this.windowClosed) return
@@ -195,28 +204,64 @@ export class TianjianSessionController {
       return
     }
     const token = await this.deps.readCookie().catch(() => undefined)
+    if (this.stale(window)) return
     if (token !== undefined) {
       const probe = await this.deps.probe(token)
+      if (this.stale(window)) return
       if (probe === 'valid') {
         try {
           await this.deps.prepare(token)
         } catch (error) {
-          // Push failure: stay on the login window and retry (the next poll reruns the whole handoff).
-          this.deps.log?.(`config push failed, staying on the login window: ${messageOf(error)}`)
-          this.schedulePoll(this.pollIntervalMs)
+          // First-login handoff failure: stay on the login window and retry (the
+          // next poll reruns the whole handoff; never enter the workspace).
+          if (!this.stale(window)) {
+            this.deps.log?.(`config push failed, staying on the login window: ${messageOf(error)}`)
+            this.schedulePoll(this.pollIntervalMs)
+          }
           return
         }
+        // The user may have closed this window (or a replacement replaced it)
+        // while the configuration was in flight; discard the completed handoff.
+        if (this.stale(window)) return
         this.stopPolling()
+        // Enter before closing: the shell's window-closed handler treats a close
+        // before `enteredWorkspace` as a user cancel (quit / drop the main window).
+        try {
+          await this.deps.enterWorkspace()
+        } catch (error) {
+          // The login window is still visible; retry the handoff on the next poll.
+          if (!this.stale(window)) {
+            this.deps.log?.(`entering the workspace failed: ${messageOf(error)}`)
+            this.schedulePoll(this.pollIntervalMs)
+          }
+          return
+        }
+        // `enterWorkspace` closes the login window itself in production; the
+        // window's closed listener then flags it. Only close a surviving window.
+        if (this.owns(window)) this.deps.closeLogin(window)
         this.loginWindow = undefined
-        // Closing fires the window's own 'closed' listener, which sets `windowClosed`
-        // and clears `loginWindow`; nothing else here flips the flags by hand.
-        this.deps.closeLogin(window)
-        await this.deps.enterWorkspace()
         return
       }
       if (probe === 'invalid') await this.deps.clearCookie().catch(() => undefined) // Stale session; keep waiting for a fresh login.
     }
-    this.schedulePoll(this.pollIntervalMs)
+    if (!this.stale(window)) this.schedulePoll(this.pollIntervalMs)
+  }
+
+  /**
+   * Whether a poll result is obsolete: disposed, its login window closed, or a
+   * replacement window took over (generation change).
+   * @param window - the login window captured when the poll started.
+   */
+  private stale(window: TianjianLoginWindow): boolean {
+    return !this.owns(window)
+  }
+
+  /**
+   * Whether this controller still owns a usable login window.
+   * @param window - the login window captured when the poll started.
+   */
+  private owns(window: TianjianLoginWindow): boolean {
+    return !this.disposed && !this.windowClosed && this.loginWindow === window && !window.isDestroyed()
   }
 }
 
@@ -230,7 +275,9 @@ function messageOf(error: unknown): string {
  * @param gatewayOrigin - build-time gateway origin.
  * @param token - the `tj_session` value.
  * @param send - HTTP client (Electron `net.fetch` in production; tests inject).
- * @returns `valid` on 200, `invalid` on 401, `unreachable` for any other status or transport failure.
+ * @returns `valid` on 200, `invalid` on 401/403 (credential verdicts), and
+ *   `unreachable` for server errors (5xx: keep the offline-usable semantics) or
+ *   transport failures.
  */
 export async function probeTianjianSession(
   gatewayOrigin: string,
@@ -243,7 +290,9 @@ export async function probeTianjianSession(
       signal: AbortSignal.timeout(10_000),
     })
     if (response.ok) return 'valid'
-    return response.status === 401 ? 'invalid' : 'unreachable'
+    // 401 expired and 403 revoked/forbidden are both unusable credentials: clear
+    // the cookie and return to the login page instead of entering the workspace.
+    return response.status === 401 || response.status === 403 ? 'invalid' : 'unreachable'
   } catch {
     return 'unreachable'
   }

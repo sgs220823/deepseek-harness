@@ -30,8 +30,11 @@ Mount this function plugin beside Connection and Credentials. It also injects `c
 | Field | Default | Meaning |
 |---|---|---|
 | `cookieMaxAgeDays` | `30` | Absolute browser and API Cookie lifetime in days |
+| `tianjianSessionSecret` | `""` (official mode) | Gateway session secret (`DSH_TIANJIAN_SESSION_SECRET`). A non-empty value switches the plugin to TianJian mode: it verifies the gateway's `tj_session` Cookie (HMAC-SHA256 signature plus payload `exp`) instead of exchanging the launch token or minting official Cookies. Account state (revocation, disablement) stays with the gateway, which fronts every browser request. |
 
 Configure `printUrl` and `openBrowser` on the WebApp runtime, not this plugin. Authentication remains available without startup publication.
+
+In TianJian mode the gateway already authenticated the browser: the plugin accepts only a correctly signed, unexpired `tj_session`, never adds a launch-token query to the contributed `dsh web` entry, never mints `dsh-auth-*` or API Cookies, and answers `/connect` with 401. A missing or invalid `tj_session` receives the same 401 response, worded for returning to the TianJian portal. An empty `tianjianSessionSecret` keeps the official launch-token and `/connect` behavior unchanged.
 
 A root request carrying the launch-token query is handled by the original token exchange: successful `GET /` returns 303 with a Cookie and redirects to `./`; invalid credentials return 401. Requests on other paths continue to their route owner. When WebApp collects entries after readiness, this plugin appends its process token to the supplied base URL while preserving its authority, path, and other query fields. The contributed entry is eligible for automatic opening. Token neither reads WebApp services nor owns printing, readiness, or the native browser opener.
 
