@@ -18,7 +18,11 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import type { TianjianAccountRole } from './tianjian-account.ts'
 import { TIANJIAN_DESKTOP_CONFIG_PATH, TIANJIAN_GATEWAY_TOKEN_REF } from './tianjian-gateway.ts'
+
+/** Gateway roles the desktop contract knows; the account menu renders these only. */
+const TIANJIAN_ROLES: readonly string[] = ['super-admin', 'org-admin', 'user']
 
 /** desktop-config response (same shape as the gateway's `desktop-config.ts`; only shell-consumed fields are validated). */
 export interface TianjianDesktopConfig {
@@ -27,13 +31,33 @@ export interface TianjianDesktopConfig {
     readonly id: number
     readonly username: string
     readonly display_name: string | null
-    readonly role: string
+    readonly role: TianjianAccountRole
   }
   readonly gateway: { readonly origin: string }
   readonly llm: {
     readonly providers: Readonly<Record<string, unknown>>
     readonly defaultModel: { readonly route: string; readonly model: string }
     readonly warning?: string
+  }
+}
+
+/**
+ * The gateway rejected the session token while reading `desktop-config`
+ * (`401`, or `403` for a revoked credential). This is a credential verdict, not
+ * a transport failure: the session controller clears the cookie and returns to
+ * the login window instead of retrying forever.
+ */
+export class TianjianConfigUnauthorizedError extends Error {
+  /** HTTP status that rejected the session token. */
+  readonly status: number
+
+  /**
+   * @param status - the rejecting status (`401` / `403`).
+   */
+  constructor(status: number) {
+    super(`desktop tianjian: desktop-config HTTP ${String(status)}`)
+    this.name = 'TianjianConfigUnauthorizedError'
+    this.status = status
   }
 }
 
@@ -97,7 +121,7 @@ function parseDesktopConfig(body: unknown): TianjianDesktopConfig {
   const account = body.account
   if (typeof account.id !== 'number' || typeof account.username !== 'string'
     || (account.display_name !== null && typeof account.display_name !== 'string')
-    || typeof account.role !== 'string') {
+    || typeof account.role !== 'string' || !TIANJIAN_ROLES.includes(account.role)) {
     throw new Error('desktop tianjian: invalid desktop-config account')
   }
   const llm = body.llm
@@ -112,7 +136,7 @@ function parseDesktopConfig(body: unknown): TianjianDesktopConfig {
       id: account.id,
       username: account.username,
       display_name: account.display_name,
-      role: account.role,
+      role: account.role as TianjianAccountRole,
     },
     gateway: { origin: body.gateway.origin },
     llm: {
@@ -178,7 +202,10 @@ export function connectTianjianBackend(
         headers: { authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(15_000),
       })
-      if (!response.ok) throw new Error(`desktop tianjian: desktop-config HTTP ${response.status}`)
+      if (response.status === 401 || response.status === 403) {
+        throw new TianjianConfigUnauthorizedError(response.status)
+      }
+      if (!response.ok) throw new Error(`desktop tianjian: desktop-config HTTP ${String(response.status)}`)
       return parseDesktopConfig(await response.json())
     },
     async applyConfiguration(token, config) {

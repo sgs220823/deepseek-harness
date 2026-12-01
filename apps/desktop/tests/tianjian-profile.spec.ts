@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   PROFILE_PATCH_FILE,
+  TIANJIAN_WEB_PLUGIN_ID,
   TIANJIAN_WEB_PLUGIN_RESOURCE_DIR,
   resolveTianjianWebPluginEntry,
   seedTianjianProfilePatch,
@@ -49,9 +50,8 @@ const pluginPatch = (url: string): string => [
   '  disabled: true',
   '# TianJian desktop: workbench account menu (same tianjian-web plugin as Web)',
   '- insert:',
-  '    - id: tianjian-web',
-  `      name: '${url}'`,
-  '',
+  `    - id: ${TIANJIAN_WEB_PLUGIN_ID}`,
+  `      name: '${url}'`,  '',
 ].join('\n')
 
 describe('tianjianProfilePatchYaml', () => {
@@ -62,20 +62,55 @@ describe('tianjianProfilePatchYaml', () => {
   it('appends the tianjian-web insert with an absolute file URL', () => {
     expect(tianjianProfilePatchYaml(PLUGIN_ENTRY)).toBe(pluginPatch(PLUGIN_URL))
   })
+
+  it('escapes apostrophes in the plugin path so the YAML stays a single scalar', () => {
+    // A checkout can live under a directory like `tianjian's web`; an unescaped
+    // quote would break the patch (or inject YAML), so the scalar doubles it.
+    const entry = process.platform === 'win32'
+      ? "C:\\tianjian's web\\src\\host.ts"
+      : "/opt/tianjian's web/src/host.ts"
+    const url = process.platform === 'win32'
+      ? "file:///C:/tianjian's%20web/src/host.ts"
+      : "file:///opt/tianjian's%20web/src/host.ts"
+    expect(tianjianProfilePatchYaml(entry))
+      .toBe(pluginPatch(url.replaceAll("'", "''")))
+  })
 })
 
 describe('resolveTianjianWebPluginEntry', () => {
-  it('resolves the packaged plugin from the application resources', () => {
-    const resources = join('C:', 'Program Files', 'tianjian', 'resources')
-    expect(resolveTianjianWebPluginEntry(true, resources, undefined))
-      .toBe(join(resources, TIANJIAN_WEB_PLUGIN_RESOURCE_DIR, 'src', 'host.ts'))
+  it('requires an absolute development plugin directory', () => {
+    expect(() => resolveTianjianWebPluginEntry(false, 'resources', 'relative/web'))
+      .toThrow(/must be an absolute directory/u)
   })
 
-  it('resolves the development plugin directory only when provided', () => {
-    expect(resolveTianjianWebPluginEntry(false, 'resources', undefined)).toBeUndefined()
-    expect(resolveTianjianWebPluginEntry(false, 'resources', '   ')).toBeUndefined()
-    expect(resolveTianjianWebPluginEntry(false, 'resources', ' D:\\project\\DSH\\tianjian\\web '))
-      .toBe(join('D:\\project\\DSH\\tianjian\\web', 'src', 'host.ts'))
+  it('skips a development directory without src/host.ts (the account menu is optional in development)', () => {
+    const root = mkdtempSync(join(tmpdir(), 'tianjian-plugin-dev-'))
+    try {
+      expect(resolveTianjianWebPluginEntry(false, 'resources', root)).toBeUndefined()
+      expect(resolveTianjianWebPluginEntry(false, 'resources', undefined)).toBeUndefined()
+      // Absolute and complete → the node half is inserted.
+      mkdirSync(join(root, 'src'))
+      writeFileSync(join(root, 'src', 'host.ts'), '')
+      expect(resolveTianjianWebPluginEntry(false, 'resources', ` ${root} `))
+        .toBe(join(root, 'src', 'host.ts'))
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('fails a packaged build whose resources lack the plugin node half', () => {
+    const resources = mkdtempSync(join(tmpdir(), 'tianjian-resources-'))
+    try {
+      expect(() => resolveTianjianWebPluginEntry(true, resources, undefined))
+        .toThrow(/packaged tianjian-web plugin is missing/u)
+      const plugin = join(resources, TIANJIAN_WEB_PLUGIN_RESOURCE_DIR)
+      mkdirSync(join(plugin, 'src'), { recursive: true })
+      writeFileSync(join(plugin, 'src', 'host.ts'), '')
+      expect(resolveTianjianWebPluginEntry(true, resources, undefined))
+        .toBe(join(plugin, 'src', 'host.ts'))
+    } finally {
+      rmSync(resources, { recursive: true, force: true })
+    }
   })
 })
 
@@ -105,12 +140,13 @@ describe('seedTianjianProfilePatch', () => {
     }
   })
 
-  it('treats a directory at the patch path as owner-controlled instead of crashing', () => {
+  it('fails loud when a directory occupies the patch path', () => {
+    // The Host treats the path as a patch file; silently accepting a directory
+    // would let it read an unrelated entry and mask the real profile state.
     const profileDir = mkdtempSync(join(tmpdir(), 'tianjian-profile-dir-'))
     try {
       mkdirSync(join(profileDir, PROFILE_PATCH_FILE))
-      expect(seedTianjianProfilePatch(profileDir)).toBe(false)
-      // The directory is left in place for the Host's own profile handling.
+      expect(() => seedTianjianProfilePatch(profileDir)).toThrow(/EISDIR|directory/u)
       expect(statSync(join(profileDir, PROFILE_PATCH_FILE)).isDirectory()).toBe(true)
     } finally {
       rmSync(profileDir, { recursive: true, force: true })

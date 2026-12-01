@@ -31,7 +31,8 @@
     "type": "separator"
   },
   {
-    "label": "Sign out"
+    "label": "Sign out",
+    "enabled": false
   },
   {
     "role": "hide",

@@ -6,7 +6,9 @@
  * State machine:
  * - {@link start} (cold start): existing partition token -> `probe`:
  *   - `valid` -> replay the configuration (failure is logged only, local work is
- *     not blocked) -> enter the workspace;
+ *     not blocked) -> enter the workspace; a `401`/`403` from `desktop-config`
+ *     itself (`prepare` answers `unauthorized`) clears the cookie and shows the
+ *     login window instead;
  *   - `invalid` -> clear the cookie -> show the login window;
  *   - `unreachable` -> **no config writes**, enter the workspace (offline usable);
  *   no token -> show the login window.
@@ -17,6 +19,8 @@
  *     programmatic close would be treated as a user cancel);
  *   - push failure -> **stay on the login window and retry** (the next poll reruns
  *     the whole handoff; no workspace);
+ *   - `unauthorized` (`desktop-config` 401/403) -> clear the cookie and keep
+ *     waiting so a fresh login can replace the rejected token;
  *   - `invalid` -> clear the cookie and keep waiting (the login page can retry).
  *   A handoff whose result arrives after the user closed the login window, after
  *   a replacement window opened, or after {@link dispose} is discarded: no
@@ -52,8 +56,16 @@ export interface TianjianSessionDeps {
   clearCookie(): Promise<void>
   /** Probe the session (Bearer `/api/auth/me` semantics): 200 / 401 / unreachable. */
   probe(token: string): Promise<SessionProbeResult>
-  /** Fetch desktop-config and push it in contract order (resolves only when all steps succeeded). */
-  prepare(token: string): Promise<void>
+  /**
+   * Fetch desktop-config and push it in contract order.
+   * @param token - the `tj_session` value.
+   * @returns `applied` when the configuration landed, `unauthorized` when the
+   *   gateway rejected the token itself (401/403) and the session must be cleared.
+   * @throws on any other failure (the entry-specific failure semantics apply).
+   */
+  prepare(token: string): Promise<'applied' | 'unauthorized'>
+  /** Clear a cached account identity (the session is gone; the next login repopulates it). */
+  clearSessionIdentity?(): void
   /** Show the gateway login window (resolves when loaded; undefined when it cannot be shown, e.g. quitting). */
   showLogin(): Promise<TianjianLoginWindow | undefined>
   /** Close the login window. */
@@ -113,10 +125,18 @@ export class TianjianSessionController {
     if (probe === 'invalid') {
       // The session is already unusable; a failed clear must not block re-login.
       await this.deps.clearCookie().catch(() => undefined)
+      this.deps.clearSessionIdentity?.()
       return await this.openLogin()
     }
     try {
-      await this.deps.prepare(token)
+      const outcome = await this.deps.prepare(token)
+      if (outcome === 'unauthorized') {
+        // The token expired between the probe and the config read: clear it so
+        // the login page starts a fresh session instead of reusing a dead one.
+        await this.deps.clearCookie().catch(() => undefined)
+        this.deps.clearSessionIdentity?.()
+        return await this.openLogin()
+      }
     } catch (error) {
       // A startup replay failure must not block local work; the next start replays again.
       this.deps.log?.(`startup config push failed: ${messageOf(error)}`)
@@ -160,6 +180,9 @@ export class TianjianSessionController {
   /** Open the login window and start polling. */
   private async openLogin(): Promise<SessionStartResult> {
     if (this.disposed) return 'login'
+    // A sign-out or a repeated showLogin can arrive while a poll loop is still
+    // pending; replace it instead of stacking a second loop on the same window.
+    this.stopPolling()
     let window: TianjianLoginWindow | undefined
     try {
       window = await this.deps.showLogin()
@@ -209,13 +232,24 @@ export class TianjianSessionController {
       const probe = await this.deps.probe(token)
       if (this.stale(window)) return
       if (probe === 'valid') {
+        let outcome: 'applied' | 'unauthorized'
         try {
-          await this.deps.prepare(token)
+          outcome = await this.deps.prepare(token)
         } catch (error) {
           // First-login handoff failure: stay on the login window and retry (the
           // next poll reruns the whole handoff; never enter the workspace).
           if (!this.stale(window)) {
             this.deps.log?.(`config push failed, staying on the login window: ${messageOf(error)}`)
+            this.schedulePoll(this.pollIntervalMs)
+          }
+          return
+        }
+        if (outcome === 'unauthorized') {
+          // The gateway rejected the token itself (401/403). Clear it so the next
+          // poll cannot replay it; the login page can write a fresh session.
+          if (!this.stale(window)) {
+            await this.deps.clearCookie().catch(() => undefined)
+            this.deps.clearSessionIdentity?.()
             this.schedulePoll(this.pollIntervalMs)
           }
           return
@@ -242,7 +276,10 @@ export class TianjianSessionController {
         this.loginWindow = undefined
         return
       }
-      if (probe === 'invalid') await this.deps.clearCookie().catch(() => undefined) // Stale session; keep waiting for a fresh login.
+      if (probe === 'invalid') {
+        await this.deps.clearCookie().catch(() => undefined) // Stale session; keep waiting for a fresh login.
+        this.deps.clearSessionIdentity?.()
+      }
     }
     if (!this.stale(window)) this.schedulePoll(this.pollIntervalMs)
   }

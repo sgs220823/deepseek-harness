@@ -35,12 +35,19 @@ export function loadDesktopPackageEnvironment(
 export function resolveTianjianGatewayUrl(environment: NodeJS.ProcessEnv): string
 
 /**
- * Resolve the packaged shared workbench plugin (spec #126, ticket #132): absent
- * means the build ships without it; when provided the package pieces must be complete.
+ * Resolve the packaged shared workbench plugin (spec #126, ticket #132): the
+ * directory is required for every package build and its three package pieces
+ * must be complete.
  * @param environment Selected release settings.
- * @returns Absolute plugin directory, or undefined when unset.
+ * @returns Absolute plugin directory.
  */
-export function resolveTianjianWebPluginDir(environment: NodeJS.ProcessEnv): string | undefined
+export function resolveTianjianWebPluginDir(environment: NodeJS.ProcessEnv): string
+
+/** Files of the shared workbench plugin carried into the application resources. */
+export const TIANJIAN_WEB_PLUGIN_PIECES: readonly string[]
+
+/** Destination of the shared workbench plugin inside the application resources. */
+export const TIANJIAN_WEB_PLUGIN_RESOURCE_DIR: string
 
 /**
  * Validate the packaging mode before preparation without invoking a token or Apple's services.

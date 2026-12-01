@@ -49,7 +49,7 @@ import { DesktopFatalRecovery } from './fatal-recovery.ts'
 import { pruneCrashReports, RendererConsoleTail, writeCrashReport, type CrashReportSource } from './crash-report.ts'
 import { OperationJournal } from './operation-journal.ts'
 import { runOperationReportJob, type OperationReportJobResult } from './operation-report-job.ts'
-import { connectTianjianBackend, type TianjianBackend } from './tianjian-backend.ts'
+import { connectTianjianBackend, TianjianConfigUnauthorizedError, type TianjianBackend } from './tianjian-backend.ts'
 import { resolveTianjianGatewayOrigin } from './tianjian-gateway.ts'
 import {
   clearTianjianSessionToken,
@@ -59,6 +59,11 @@ import {
 import { TianjianSessionController, probeTianjianSession } from './tianjian-session.ts'
 import { resolveTianjianWebPluginEntry, seedTianjianProfilePatch } from './tianjian-profile.ts'
 import type { TianjianAccountInfo } from './tianjian-account.ts'
+import {
+  clearCachedTianjianAccount,
+  readCachedTianjianAccount,
+  writeCachedTianjianAccount,
+} from './tianjian-account.ts'
 import { DesktopUpdateJournal } from './update-journal.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
 import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './update-schedule.ts'
@@ -505,7 +510,25 @@ async function main(): Promise<void> {
   let sessionController: TianjianSessionController | undefined
   // Ticket #132: identity from the last successful desktop-config push, served to
   // the workbench account menu through the preload bridge; cleared on sign-out.
-  let tianjianAccount: TianjianAccountInfo | undefined
+  // The cache lets an offline cold start (gateway unreachable) render the last
+  // known identity: the pre-login document already mounts with this value, so a
+  // matching config push does not force a second workspace load.
+  const userDataDir = app.getPath('userData')
+  let tianjianAccount: TianjianAccountInfo | undefined = readCachedTianjianAccount(userDataDir)
+  let accountAtWorkspaceLoad: TianjianAccountInfo | undefined = tianjianAccount
+  let accountReloadPending = false
+  const sameTianjianAccount = (left: TianjianAccountInfo | undefined, right: TianjianAccountInfo | undefined): boolean =>
+    left === undefined || right === undefined ? left === right
+      : left.username === right.username && left.displayName === right.displayName && left.role === right.role
+  const forgetTianjianAccount = (): void => {
+    tianjianAccount = undefined
+    try {
+      clearCachedTianjianAccount(userDataDir)
+    } catch (error) {
+      // The cache is a convenience for offline starts; never let it block sign-out.
+      console.warn('desktop tianjian: clearing the cached account failed', error)
+    }
+  }
   let reportedLaunch = false
   let analyticsEnabled = false
   const track = async <K extends keyof ProductEventMap>(eventName: K, attributes: ProductEventMap[K]): Promise<void> => {
@@ -548,15 +571,23 @@ async function main(): Promise<void> {
    * Sign out with the application-menu effect (ticket #132): clear the session
    * cookie, unset the credential reference, hide the workspace, and show the
    * login window. The account menu reaches this through the preload bridge, so
-   * both entries share one effect. The next workspace entry reloads the document
-   * so the shared account menu re-reads the next account's identity.
+   * both entries share one effect (and one in-flight promise: a menu click that
+   * races the bridge must not start a second sign-out, poll loop, or login
+   * window). The next workspace entry reloads the document so the shared account
+   * menu re-reads the next account's identity.
    */
+  let signingOut: Promise<void> | undefined
   const signOutTianjian = async (): Promise<void> => {
     if (sessionController === undefined) return
-    tianjianAccount = undefined
-    enteredWorkspace = false
-    navigation = undefined
-    await sessionController.signOut().catch((error: unknown) => { console.error(error) })
+    signingOut ??= (async () => {
+      forgetTianjianAccount()
+      enteredWorkspace = false
+      navigation = undefined
+      await sessionController.signOut().catch((error: unknown) => { console.error(error) })
+      // The sign-out menu entry is only usable inside the workspace.
+      refreshApplicationMenu()
+    })().finally(() => { signingOut = undefined })
+    await signingOut
   }
   const platformView = new DesktopPlatformView(join(app.getAppPath(), 'lib', 'preload-platform-account.cjs'),
     () => locale.id === 'zh-CN' ? 'zh_CN' : 'en_US', process.platform === 'win32' ? 'win32' : 'darwin',
@@ -603,20 +634,39 @@ async function main(): Promise<void> {
           prepare: async (token) => {
             const backend = tianjianBackend
             if (backend === undefined) throw new Error('desktop tianjian: backend unavailable')
-            const config = await backend.fetchDesktopConfig(token)
+            let config
+            try {
+              config = await backend.fetchDesktopConfig(token)
+            } catch (error) {
+              // A 401/403 from desktop-config is a credential verdict even though the
+              // probe just accepted the token (it can expire in between): the session
+              // controller clears the cookie and returns to the login window.
+              if (error instanceof TianjianConfigUnauthorizedError) return 'unauthorized'
+              throw error
+            }
             await backend.applyConfiguration(token, config)
             // Ticket #132: the account menu reads this identity; the config push
             // above must succeed before the workspace can claim a signed-in account.
-            tianjianAccount = {
+            const nextAccount: TianjianAccountInfo = {
               username: config.account.username,
               displayName: config.account.display_name,
               role: config.account.role,
             }
-            // The workspace document may already be loaded (cold start navigates
-            // before the session probe); the next entry must load it again so the
-            // shared account menu re-reads this identity through the preload bridge.
-            navigation = undefined
+            // The pre-login document already mounted with the cached identity (or
+            // none). Reload only when this account differs from the one that
+            // document rendered, so a steady cold start loads the workspace once.
+            accountReloadPending = !sameTianjianAccount(accountAtWorkspaceLoad, nextAccount)
+            tianjianAccount = nextAccount
+            try {
+              writeCachedTianjianAccount(userDataDir, nextAccount)
+            } catch (error) {
+              // A cache write failure must not fail the handoff; the next cold
+              // start simply renders without a cached identity.
+              console.warn('desktop tianjian: caching the account identity failed', error)
+            }
+            return 'applied'
           },
+          clearSessionIdentity: () => { forgetTianjianAccount() },
           showLogin: async () => {
             const window = await showTianjianLogin()
             return window === undefined ? undefined : {
@@ -1337,7 +1387,10 @@ async function main(): Promise<void> {
     // TianJian session (ticket #132): explicit sign-out supports shared machines;
     // it clears the gateway session cookie and credential reference, then shows the
     // login window again without touching the local instance or pushed providers.
-    { label: currentDesktopLocale().messages.signOutMenu, click: () => { void signOutTianjian() } },
+    // Only usable inside the workspace (never from the login window), and the
+    // re-entrancy guard in signOutTianjian collapses racing entries.
+    { label: currentDesktopLocale().messages.signOutMenu, enabled: enteredWorkspace && sessionController !== undefined,
+      click: () => { void signOutTianjian() } },
     ...hideCommands,
     { role: 'quit', ...(darwin ? { label: currentDesktopLocale().messages.quitApplication }
       : process.platform === 'win32' ? { label: currentDesktopLocale().messages.exitApplication } : {}) },
@@ -1498,8 +1551,14 @@ async function main(): Promise<void> {
     const window = mainWindow ?? createMainWindow()
     // A login-window handoff leaves the pre-login document in place: the signed-in
     // session exists only now, so this entry must load the document again instead
-    // of reusing the memoized pre-login navigation. Cold starts keep theirs.
-    if (loginWindow !== undefined) navigation = undefined
+    // of reusing the memoized pre-login navigation. A cold start reloads only when
+    // the pushed account differs from the identity the pre-login document mounted
+    // with (the cache makes steady cold starts load once).
+    if (loginWindow !== undefined || accountReloadPending) {
+      navigation = undefined
+      accountAtWorkspaceLoad = tianjianAccount
+      accountReloadPending = false
+    }
     await navigateMain(applicationUrl)
     if (isQuitting() || recovery.active || window.isDestroyed()) return
     if (process.platform === 'win32') window.setBackgroundColor(chromeFallbackFill())

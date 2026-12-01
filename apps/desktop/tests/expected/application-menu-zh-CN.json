@@ -31,7 +31,8 @@
     "type": "separator"
   },
   {
-    "label": "退出登录"
+    "label": "退出登录",
+    "enabled": false
   },
   {
     "role": "hide",

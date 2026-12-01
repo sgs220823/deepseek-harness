@@ -12,8 +12,8 @@
  */
 
 import { PROFILE_PATCH_FILENAME } from '@deepseek-ai/dsh-app-boot'
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 /** Rows the desktop profile disables on first creation. */
@@ -37,22 +37,49 @@ export const PROFILE_PATCH_FILE = PROFILE_PATCH_FILENAME
  * from the package's `dsh.client` metadata).
  *
  * The packaged application carries the platform repository's `tianjian-web`
- * package so web and desktop load the same account-menu plugin. Unpackaged
- * development resolves `DSH_TIANJIAN_WEB_PLUGIN_DIR` (the platform checkout's
- * `web` directory); unset means the workspace runs without the plugin.
+ * package so web and desktop load the same account-menu plugin; packaging
+ * validates the three package pieces and fails the build when the directory is
+ * missing. Unpackaged development resolves `DSH_TIANJIAN_WEB_PLUGIN_DIR` (the
+ * platform checkout's `web` directory, absolute); an unset or incomplete
+ * directory only warns and seeds no insert (development without the account
+ * menu stays usable).
  * @param packaged - whether the application runs from a packaged build.
  * @param resourcesPath - packaged resources directory (`process.resourcesPath`).
  * @param devPluginDir - development override (platform checkout's `web` directory).
- * @returns absolute node-half path, or undefined when no plugin is available.
+ * @param log - warning sink for the development fallback (default: console).
+ * @returns absolute node-half path, or undefined when no usable plugin exists.
+ * @throws {Error} a relative development directory, or a packaged build whose
+ *   resources lack `src/host.ts` (a corrupt installation must fail loud).
  */
 export function resolveTianjianWebPluginEntry(
   packaged: boolean,
   resourcesPath: string,
   devPluginDir: string | undefined,
+  log: (message: string) => void = (message) => { console.warn(message) },
 ): string | undefined {
-  const root = packaged ? join(resourcesPath, TIANJIAN_WEB_PLUGIN_RESOURCE_DIR) : devPluginDir?.trim()
-  if (root === undefined || root === '') return undefined
-  return join(root, 'src', 'host.ts')
+  let root: string
+  if (packaged) {
+    root = join(resourcesPath, TIANJIAN_WEB_PLUGIN_RESOURCE_DIR)
+  } else {
+    const value = devPluginDir?.trim()
+    if (value === undefined || value === '') return undefined
+    if (!isAbsolute(value)) {
+      throw new Error('desktop tianjian: DSH_TIANJIAN_WEB_PLUGIN_DIR must be an absolute directory')
+    }
+    root = value
+  }
+  const entry = join(root, 'src', 'host.ts')
+  if (existsSync(entry)) return entry
+  if (packaged) {
+    throw new Error(`desktop tianjian: packaged tianjian-web plugin is missing ${entry}`)
+  }
+  log(`desktop tianjian: DSH_TIANJIAN_WEB_PLUGIN_DIR has no src/host.ts (${root}); the account menu is not inserted`)
+  return undefined
+}
+
+/** Quote a YAML single-quoted scalar (single quotes are escaped by doubling). */
+function yamlSingleQuoted(value: string): string {
+  return `'${value.replaceAll("'", "''")}'`
 }
 
 /**
@@ -73,7 +100,7 @@ export function tianjianProfilePatchYaml(pluginEntry?: string): string {
       '# TianJian desktop: workbench account menu (same tianjian-web plugin as Web)',
       '- insert:',
       `    - id: ${TIANJIAN_WEB_PLUGIN_ID}`,
-      `      name: '${pathToFileURL(pluginEntry).href}'`,
+      `      name: ${yamlSingleQuoted(pathToFileURL(pluginEntry).href)}`,
     ],
     '',
   ].join('\n')
@@ -83,9 +110,10 @@ export function tianjianProfilePatchYaml(pluginEntry?: string): string {
  * Seed the desktop profile patch when it does not exist yet.
  *
  * A missing profile directory is created once; the second exclusive create then
- * either wins or reports the file another writer created (EEXIST), and a
- * directory at the patch path is owner-controlled rather than fatal. The seed
- * runs inside `DesktopProjectManager.applyRelease`'s profile lock.
+ * either wins or reports the file another writer created (EEXIST). A directory at
+ * the patch path is fatal: the Host reads that path as the patch, so silently
+ * accepting a directory would mask the profile state. The seed runs inside
+ * `DesktopProjectManager.applyRelease`'s profile lock.
  * @param profileDir - Desktop profile directory (`DSH_HOME/profiles/desktop`).
  * @param pluginEntry - shared `tianjian-web` node-half path (ticket #132).
  * @returns true when this call created the patch; false when a file already existed.
@@ -98,9 +126,25 @@ export function seedTianjianProfilePatch(profileDir: string, pluginEntry?: strin
       return true
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code
-      if (code === 'EEXIST' || code === 'EISDIR') return false
+      if (code === 'EEXIST' || code === 'EISDIR') {
+        // Windows reports EEXIST for `wx` on a directory; either way the Host
+        // would read a directory at the patch path, which is a broken profile.
+        if (code === 'EISDIR' || isDirectory(path)) {
+          throw new Error(`desktop tianjian: the desktop profile patch path is a directory: ${path}`)
+        }
+        return false
+      }
       if (code !== 'ENOENT' || attempt > 0) throw error
       mkdirSync(profileDir, { recursive: true })
     }
+  }
+}
+
+/** Whether a filesystem entry is a directory (races resolve to false). */
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
   }
 }

@@ -58,6 +58,30 @@ describe('TianJian gateway release setting (spec #126)', () => {
       expect(loaded.DSH_TIANJIAN_WEB_PLUGIN_DIR).toBe(join(directory, 'web'))
     })
   })
+
+  it('ignores ambient TianJian build settings in release packaging', async () => {
+    // A shell export must not redirect the baked-in gateway or pick up a plugin
+    // directory that the selected configuration/preset does not own.
+    await withDirectory(async (directory) => {
+      await writeFile(join(directory, '.env.windows'), [
+        'DSH_TIANJIAN_GATEWAY_URL=http://gateway.internal.example:8080',
+        `DSH_TIANJIAN_WEB_PLUGIN_DIR=${join(directory, 'web')}`,
+        '',
+      ].join('\n'))
+      const loaded = loadDesktopPackageEnvironment('win32', {
+        DSH_TIANJIAN_GATEWAY_URL: 'http://ambient.example:9999',
+        dsh_tianjian_gateway_url: 'http://ambient-lower.example:9999',
+        DSH_TIANJIAN_WEB_PLUGIN_DIR: 'C:\\ambient\\web',
+      }, directory)
+      expect(loaded.DSH_TIANJIAN_GATEWAY_URL).toBe('http://gateway.internal.example:8080')
+      expect(loaded.DSH_TIANJIAN_WEB_PLUGIN_DIR).toBe(join(directory, 'web'))
+      await writeFile(join(directory, '.env.windows'), '')
+      const fileOnly = loadDesktopPackageEnvironment('win32', {
+        DSH_TIANJIAN_GATEWAY_URL: 'http://ambient.example:9999',
+      }, directory)
+      expect(fileOnly).not.toHaveProperty('DSH_TIANJIAN_GATEWAY_URL')
+    })
+  })
 })
 
 describe('Desktop local packaging configuration', () => {
@@ -428,9 +452,11 @@ it.each(['', '0', '9', 'invalid'])('rejects unsupported workflow ZIP choice %j',
 })
 
 describe('shared workbench plugin release setting (spec #126, ticket #132)', () => {
-  it('is optional: an unset or blank setting ships a build without the plugin', () => {
-    expect(resolveTianjianWebPluginDir({})).toBeUndefined()
-    expect(resolveTianjianWebPluginDir({ DSH_TIANJIAN_WEB_PLUGIN_DIR: '  ' })).toBeUndefined()
+  it('is required for packaging: an unset or blank setting fails loud', () => {
+    expect(() => resolveTianjianWebPluginDir({}))
+      .toThrow(/DSH_TIANJIAN_WEB_PLUGIN_DIR is required/u)
+    expect(() => resolveTianjianWebPluginDir({ DSH_TIANJIAN_WEB_PLUGIN_DIR: '  ' }))
+      .toThrow(/DSH_TIANJIAN_WEB_PLUGIN_DIR is required/u)
   })
 
   it('requires an absolute directory with the three packaged pieces', async () => {
