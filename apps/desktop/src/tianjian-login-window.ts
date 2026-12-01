@@ -9,8 +9,9 @@
  *   renderer is the gateway login page, so the token never reaches a local renderer;
  * - **no preload**, `nodeIntegration=false`, `contextIsolation=true`, `sandbox=true`,
  *   `webSecurity=true`;
- * - navigation is restricted to the gateway origin (login page -> `/portal`); external
- *   sites and new windows are always denied.
+ * - navigation is restricted to the gateway origin (login page -> `/portal`), including
+ *   server redirects (`will-navigate` and `will-redirect`); external sites and new
+ *   windows are always denied.
  *
  * The window title is the official product name; the page inside is the TianJian
  * login page. Window size follows the entry window it replaces (600x700).
@@ -85,15 +86,18 @@ export async function openTianjianLoginWindow(
   // official product name (spec #126) instead of following the page title.
   window.on('page-title-updated', (event) => { event.preventDefault() })
   // External sites and new windows are always denied: signing in happens on the
-  // gateway origin only.
+  // gateway origin only. `will-redirect` closes the same hole for server redirects,
+  // which never pass through `will-navigate`.
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  window.webContents.on('will-navigate', (event, url) => {
+  const denyForeignNavigation = (event: { preventDefault: () => void }, url: string): void => {
     try {
       if (new URL(url).origin !== gatewayOrigin) event.preventDefault()
     } catch {
       event.preventDefault()
     }
-  })
+  }
+  window.webContents.on('will-navigate', denyForeignNavigation)
+  window.webContents.on('will-redirect', denyForeignNavigation)
   try {
     await window.loadURL(`${gatewayOrigin}${TIANJIAN_LOGIN_PATH}`)
   } catch (error) {

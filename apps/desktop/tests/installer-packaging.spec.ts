@@ -20,10 +20,28 @@ vi.mock('node:fs/promises', async importOriginal => ({
 }))
 
 describe('installer preparation preserves application dependencies', () => {
+  it('refuses to create the release configuration without a valid TianJian gateway origin', async () => {
+    // electron-builder loads `electron-builder.config.mjs` directly; a direct
+    // invocation must fail like `package-target` does instead of shipping an
+    // app whose baked gateway is empty.
+    const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
+    const base = {
+      DSH_DESKTOP_APP_ID: 'com.example.installer',
+      DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE,
+      DSH_DESKTOP_UNSIGNED: '1',
+      DSH_DESKTOP_TARGET_PLATFORM: 'win32',
+      DSH_DESKTOP_TARGET_ARCH: 'x64',
+    }
+    expect(() => createElectronBuilderConfig(base, 'win32', 'x64'))
+      .toThrow(/DSH_TIANJIAN_GATEWAY_URL is required/u)
+    expect(() => createElectronBuilderConfig({ ...base, DSH_TIANJIAN_GATEWAY_URL: 'ftp://gateway.internal:8080' }, 'win32', 'x64'))
+      .toThrow(/only supports http\/https/u)
+  })
   it.each(['win32', 'darwin'] as const)('rejects a missing production policy before signing on %s', async (platform) => {
     const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
     expect(() => createElectronBuilderConfig({ DSH_DESKTOP_APP_ID: 'com.example.installer',
       DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE,
+      DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal.test:8080',
       DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
       DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://test.example.com',
     }, platform, 'x64')).toThrow('DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN')
@@ -34,6 +52,7 @@ describe('installer preparation preserves application dependencies', () => {
     const env = {
       DSH_DESKTOP_APP_ID: 'com.example.installer',
       DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE,
+      DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal.test:8080',
       DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
       DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
       DSH_DESKTOP_TARGET_PLATFORM: platform,
@@ -97,6 +116,7 @@ describe('installer preparation preserves application dependencies', () => {
     const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
     const config = createElectronBuilderConfig({
       DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE,
+      DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal.test:8080',
       DSH_DESKTOP_APP_ID: 'com.example.installer',
       DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
       DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
@@ -125,6 +145,7 @@ describe('installer preparation preserves application dependencies', () => {
         DSH_DESKTOP_TARGET_ARCH: 'x64',
         DSH_DESKTOP_UNSIGNED: '1',
         DSH_TIANJIAN_WEB_PLUGIN_DIR: root,
+        DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal.test:8080',
       }, 'win32', 'x64')
       expect(config.extraResources).toContainEqual({
         from: root,
@@ -149,6 +170,7 @@ describe('installer preparation preserves application dependencies', () => {
     const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
     const config = createElectronBuilderConfig({
       DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE,
+      DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal.test:8080',
       DSH_DESKTOP_APP_ID: 'com.example.installer',
       DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
       DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://harness-test.deepseek.com',

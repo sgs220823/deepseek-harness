@@ -56,7 +56,7 @@ async function mounted(secure = false, before?: (ctx: Context) => void, config: 
         providers.push(provider)
         return () => { providers.splice(providers.indexOf(provider), 1) }
       })
-      await Token.apply(scope, { cookieMaxAgeDays: 30, ...config })
+      await Token.apply(scope, { cookieMaxAgeDays: 30, tianjianSessionSecret: '', ...config })
     },
   })
   await fiber.await()
@@ -75,6 +75,14 @@ function response() {
 function request(url: string, method = 'GET'): IncomingMessage {
   return { url, method, headers: { host: 'localhost:3080' }, socket: { destroyed: false } } as IncomingMessage
 }
+
+it('materializes the empty TianJian secret through the schema default', () => {
+  // `Config.tianjianSessionSecret` is a required field with an empty default:
+  // Loader-validated compositions always carry it, so `apply` reads it directly.
+  expect(Token.Config()).toMatchObject({ cookieMaxAgeDays: 30, tianjianSessionSecret: '' })
+  expect(Token.Config({ cookieMaxAgeDays: 30, tianjianSessionSecret: 'gateway-secret' }))
+    .toMatchObject({ tianjianSessionSecret: 'gateway-secret' })
+})
 
 it('keeps login URL construction internal and registers only the standard plugin exports', async () => {
   expect(Object.keys(Token).sort()).toEqual(['Config', 'apply', 'inject', 'name'])

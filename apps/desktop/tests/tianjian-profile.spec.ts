@@ -11,10 +11,11 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   PROFILE_PATCH_FILE,
   TIANJIAN_WEB_PLUGIN_ID,
+  TIANJIAN_WEB_PLUGIN_PIECES,
   TIANJIAN_WEB_PLUGIN_RESOURCE_DIR,
   resolveTianjianWebPluginEntry,
   seedTianjianProfilePatch,
@@ -83,34 +84,62 @@ describe('resolveTianjianWebPluginEntry', () => {
       .toThrow(/must be an absolute directory/u)
   })
 
-  it('skips a development directory without src/host.ts (the account menu is optional in development)', () => {
+  it('warns and skips when development sets no plugin directory', () => {
+    const log = vi.fn<(message: string) => void>()
+    expect(resolveTianjianWebPluginEntry(false, 'resources', undefined, log)).toBeUndefined()
+    expect(resolveTianjianWebPluginEntry(false, 'resources', '   ', log)).toBeUndefined()
+    expect(log).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(log).mock.calls[0]![0]).toMatch(/DSH_TIANJIAN_WEB_PLUGIN_DIR is not set/u)
+  })
+
+  it('skips an incomplete development directory (the account menu is optional in development)', () => {
     const root = mkdtempSync(join(tmpdir(), 'tianjian-plugin-dev-'))
+    const log = vi.fn<(message: string) => void>()
     try {
-      expect(resolveTianjianWebPluginEntry(false, 'resources', root)).toBeUndefined()
-      expect(resolveTianjianWebPluginEntry(false, 'resources', undefined)).toBeUndefined()
-      // Absolute and complete → the node half is inserted.
+      expect(resolveTianjianWebPluginEntry(false, 'resources', root, log)).toBeUndefined()
+      expect(log).toHaveBeenLastCalledWith(expect.stringMatching(/missing package\.json, src\/host\.ts, dist\/client\.js/u))
+      // Only the node half is not enough: the Loader and the client registry read all three pieces.
       mkdirSync(join(root, 'src'))
       writeFileSync(join(root, 'src', 'host.ts'), '')
-      expect(resolveTianjianWebPluginEntry(false, 'resources', ` ${root} `))
+      expect(resolveTianjianWebPluginEntry(false, 'resources', root, log)).toBeUndefined()
+      expect(log).toHaveBeenLastCalledWith(expect.stringMatching(/missing package\.json, dist\/client\.js/u))
+      // Absolute and complete → the node half is inserted.
+      mkdirSync(join(root, 'dist'))
+      writeFileSync(join(root, 'package.json'), '{}')
+      writeFileSync(join(root, 'dist', 'client.js'), '')
+      expect(resolveTianjianWebPluginEntry(false, 'resources', ` ${root} `, log))
         .toBe(join(root, 'src', 'host.ts'))
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
   })
 
-  it('fails a packaged build whose resources lack the plugin node half', () => {
+  it('fails a packaged build whose resources lack any package piece', () => {
     const resources = mkdtempSync(join(tmpdir(), 'tianjian-resources-'))
     try {
       expect(() => resolveTianjianWebPluginEntry(true, resources, undefined))
-        .toThrow(/packaged tianjian-web plugin is missing/u)
+        .toThrow(/packaged tianjian-web plugin is missing package\.json, src\/host\.ts, dist\/client\.js/u)
       const plugin = join(resources, TIANJIAN_WEB_PLUGIN_RESOURCE_DIR)
       mkdirSync(join(plugin, 'src'), { recursive: true })
       writeFileSync(join(plugin, 'src', 'host.ts'), '')
+      expect(() => resolveTianjianWebPluginEntry(true, resources, undefined))
+        .toThrow(/packaged tianjian-web plugin is missing package\.json, dist\/client\.js/u)
+      mkdirSync(join(plugin, 'dist'))
+      writeFileSync(join(plugin, 'package.json'), '{}')
+      writeFileSync(join(plugin, 'dist', 'client.js'), '')
       expect(resolveTianjianWebPluginEntry(true, resources, undefined))
         .toBe(join(plugin, 'src', 'host.ts'))
     } finally {
       rmSync(resources, { recursive: true, force: true })
     }
+  })
+
+  it('keeps the runtime package pieces and resource directory equal to the packaging contract', async () => {
+    const packaging = await import('../scripts/desktop-package-environment.mjs')
+    expect(TIANJIAN_WEB_PLUGIN_PIECES).toEqual(packaging.TIANJIAN_WEB_PLUGIN_PIECES)
+    // The packaging literal is electron-builder's forward-slash form; the runtime joins it.
+    expect(TIANJIAN_WEB_PLUGIN_RESOURCE_DIR)
+      .toBe(join(...packaging.TIANJIAN_WEB_PLUGIN_RESOURCE_DIR.split('/')))
   })
 })
 

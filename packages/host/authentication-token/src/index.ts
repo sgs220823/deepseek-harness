@@ -22,9 +22,9 @@ export interface Config {
    * validates the gateway's `tj_session` cookie instead of minting dsh-auth
    * cookies: no launch-token exchange, no API cookies. Account state is the
    * gateway's live check, so this instance validates signature and expiry only.
-   * Unset or empty keeps the official launch-token flow unchanged.
+   * Empty (the schema default) keeps the official launch-token flow unchanged.
    */
-  tianjianSessionSecret?: string
+  tianjianSessionSecret: string
 }
 
 /** Validate cookie lifetime before preparing the token implementation. */
@@ -39,11 +39,9 @@ export const Config: z<Config> = z.object({
  * @param config - validated browser and API cookie lifetime.
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
-  // Hand-built contexts may omit the optional tianjian field (the Loader applies schema defaults).
-  const tianjianSessionSecret = config.tianjianSessionSecret ?? ''
-  const auth = tianjianSessionSecret === ''
+  const auth = config.tianjianSessionSecret === ''
     ? await BrowserAuth.create(ctx[Context.root], ctx.credentials, config.cookieMaxAgeDays)
-    : BrowserAuth.createTianjian(ctx[Context.root], tianjianSessionSecret)
+    : BrowserAuth.createTianjian(ctx[Context.root], config.tianjianSessionSecret)
   const peer = ctx.connection.createPeer({ principal: { kind: 'owner' } })
   const apiPeers = new Map<PeerScope['id'], PeerScope>()
   ctx.connection.authentication.register({

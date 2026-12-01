@@ -25,25 +25,16 @@ vi.mock('electron', () => ({
 
 const { openTianjianLoginWindow, readTianjianSessionToken, clearTianjianSessionToken, tianjianLoginWindowOptions } = await import('../src/tianjian-login-window.ts')
 
-interface FakeWindow {
-  webContents: {
-    setWindowOpenHandler: ReturnType<typeof vi.fn>
-    on: ReturnType<typeof vi.fn>
-  }
-  on: ReturnType<typeof vi.fn>
-  loadURL: (url: string) => Promise<void>
-  isDestroyed: ReturnType<typeof vi.fn>
-  show: ReturnType<typeof vi.fn>
-  destroy: ReturnType<typeof vi.fn>
-}
+/** One registered Electron listener; the arguments are untyped fakes. */
+type Listener = (...args: unknown[]) => void
 
-function createWindow(): FakeWindow {
+function createWindow() {
   return {
     webContents: {
-      setWindowOpenHandler: vi.fn(),
-      on: vi.fn(),
+      setWindowOpenHandler: vi.fn<(handler: () => { action: string }) => void>(),
+      on: vi.fn<(event: string, listener: Listener) => void>(),
     },
-    on: vi.fn(),
+    on: vi.fn<(event: string, listener: Listener) => void>(),
     loadURL: electron.loadURL,
     isDestroyed: vi.fn(() => false),
     show: vi.fn(),
@@ -51,7 +42,7 @@ function createWindow(): FakeWindow {
   }
 }
 
-let window: FakeWindow
+let window: ReturnType<typeof createWindow>
 
 beforeEach(() => {
   electron.create.mockReset()
@@ -97,7 +88,7 @@ describe('openTianjianLoginWindow', () => {
     expect(opened).toBe(window)
     expect(electron.loadURL).toHaveBeenCalledWith(`${ORIGIN}/login`)
     expect(window.show).toHaveBeenCalledOnce()
-    expect((window.webContents.setWindowOpenHandler.mock.calls[0]![0] as () => { action: string })()).toEqual({ action: 'deny' })
+    expect(window.webContents.setWindowOpenHandler.mock.calls[0]![0]()).toEqual({ action: 'deny' })
   })
 
   it('destroys the window when the login page fails to load', async () => {
@@ -111,9 +102,8 @@ describe('openTianjianLoginWindow', () => {
     await openTianjianLoginWindow(ORIGIN, LOCALE)
     const registration = window.on.mock.calls.find(([name]) => name === 'page-title-updated')
     expect(registration).toBeDefined()
-    const handler = registration![1] as unknown as (event: { preventDefault: ReturnType<typeof vi.fn> }) => void
     const event = { preventDefault: vi.fn() }
-    handler(event)
+    registration![1](event)
     expect(event.preventDefault).toHaveBeenCalledOnce()
   })
 
@@ -121,7 +111,20 @@ describe('openTianjianLoginWindow', () => {
     await openTianjianLoginWindow(ORIGIN, LOCALE)
     const registration = window.webContents.on.mock.calls.find(([name]) => name === 'will-navigate')
     expect(registration).toBeDefined()
-    const handler = registration![1] as unknown as (event: { preventDefault: ReturnType<typeof vi.fn> }, url: string) => void
+    const handler = registration![1]
+    const internal = { preventDefault: vi.fn() }
+    handler(internal, `${ORIGIN}/portal`)
+    expect(internal.preventDefault).not.toHaveBeenCalled()
+    const external = { preventDefault: vi.fn() }
+    handler(external, 'https://evil.example/login')
+    expect(external.preventDefault).toHaveBeenCalledOnce()
+  })
+
+  it('blocks a redirect away from the gateway origin', async () => {
+    await openTianjianLoginWindow(ORIGIN, LOCALE)
+    const registration = window.webContents.on.mock.calls.find(([name]) => name === 'will-redirect')
+    expect(registration).toBeDefined()
+    const handler = registration![1]
     const internal = { preventDefault: vi.fn() }
     handler(internal, `${ORIGIN}/portal`)
     expect(internal.preventDefault).not.toHaveBeenCalled()

@@ -29,6 +29,12 @@ export const TIANJIAN_WEB_PLUGIN_ID = 'tianjian-web'
 /** Installed location of the shared plugin package inside the application resources. */
 export const TIANJIAN_WEB_PLUGIN_RESOURCE_DIR = join('tianjian-plugins', TIANJIAN_WEB_PLUGIN_ID)
 
+/**
+ * Package pieces the Loader and the client module registry read; the packaging
+ * filter copies exactly these (`apps/desktop/scripts/desktop-package-environment.mjs`).
+ */
+export const TIANJIAN_WEB_PLUGIN_PIECES = ['package.json', 'src/host.ts', 'dist/client.js'] as const
+
 /** File name of a profile's own patch layer (Host constant `PROFILE_PATCH_FILENAME`). */
 export const PROFILE_PATCH_FILE = PROFILE_PATCH_FILENAME
 
@@ -38,9 +44,9 @@ export const PROFILE_PATCH_FILE = PROFILE_PATCH_FILENAME
  *
  * The packaged application carries the platform repository's `tianjian-web`
  * package so web and desktop load the same account-menu plugin; packaging
- * validates the three package pieces and fails the build when the directory is
- * missing. Unpackaged development resolves `DSH_TIANJIAN_WEB_PLUGIN_DIR` (the
- * platform checkout's `web` directory, absolute); an unset or incomplete
+ * validates the three package pieces and fails the build when the directory or
+ * a piece is missing. Unpackaged development resolves `DSH_TIANJIAN_WEB_PLUGIN_DIR`
+ * (the platform checkout's `web` directory, absolute); an unset or incomplete
  * directory only warns and seeds no insert (development without the account
  * menu stays usable).
  * @param packaged - whether the application runs from a packaged build.
@@ -49,7 +55,8 @@ export const PROFILE_PATCH_FILE = PROFILE_PATCH_FILENAME
  * @param log - warning sink for the development fallback (default: console).
  * @returns absolute node-half path, or undefined when no usable plugin exists.
  * @throws {Error} a relative development directory, or a packaged build whose
- *   resources lack `src/host.ts` (a corrupt installation must fail loud).
+ *   resources lack any of the three package pieces (a corrupt installation must
+ *   fail loud).
  */
 export function resolveTianjianWebPluginEntry(
   packaged: boolean,
@@ -62,18 +69,21 @@ export function resolveTianjianWebPluginEntry(
     root = join(resourcesPath, TIANJIAN_WEB_PLUGIN_RESOURCE_DIR)
   } else {
     const value = devPluginDir?.trim()
-    if (value === undefined || value === '') return undefined
+    if (value === undefined || value === '') {
+      log('desktop tianjian: DSH_TIANJIAN_WEB_PLUGIN_DIR is not set; the account menu is not inserted')
+      return undefined
+    }
     if (!isAbsolute(value)) {
       throw new Error('desktop tianjian: DSH_TIANJIAN_WEB_PLUGIN_DIR must be an absolute directory')
     }
     root = value
   }
-  const entry = join(root, 'src', 'host.ts')
-  if (existsSync(entry)) return entry
+  const missing = TIANJIAN_WEB_PLUGIN_PIECES.filter((piece) => !existsSync(join(root, piece)))
+  if (missing.length === 0) return join(root, 'src', 'host.ts')
   if (packaged) {
-    throw new Error(`desktop tianjian: packaged tianjian-web plugin is missing ${entry}`)
+    throw new Error(`desktop tianjian: packaged tianjian-web plugin is missing ${missing.join(', ')} in ${root}`)
   }
-  log(`desktop tianjian: DSH_TIANJIAN_WEB_PLUGIN_DIR has no src/host.ts (${root}); the account menu is not inserted`)
+  log(`desktop tianjian: DSH_TIANJIAN_WEB_PLUGIN_DIR is missing ${missing.join(', ')} (${root}); the account menu is not inserted`)
   return undefined
 }
 

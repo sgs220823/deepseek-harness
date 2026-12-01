@@ -5,7 +5,7 @@
  *
  * Behavior under test: exact RPC payloads and order (credentials → settings
  * replace → settings update), the explicit cookie on every Host call, the
- * Bearer gateway call for desktop-config, response-shape validation, locale
+ * Bearer gateway call for desktop-config, response JSON validation, locale
  * read, and credential unset on sign-out.
  * @module @deepseek-ai/dsh-desktop/tests/tianjian-backend
  */
@@ -149,7 +149,25 @@ describe('connectTianjianBackend', () => {
     expect(calls.map(call => call.url)).toEqual([`${HOST_URL}api/credentials/set`])
   })
 
-  it('fetches desktop-config from the gateway with the Bearer session token and validates the shape', async () => {
+  it('surfaces a partial handoff without attempting later writes (the next replay overwrites)', async () => {
+    const { calls, send } = recorder((url, request) => {
+      if (url.endsWith('/api/settings/replace')) {
+        return Response.json({ type: 'server-response', rpcId: request.rpcId, result: { ok: false } })
+      }
+      return okReply(url, request)
+    })
+    const backend = connect(send)
+    await expect(backend.applyConfiguration('session-token', CONFIG)).rejects.toThrow('Web RPC failed')
+    // Credentials landed before the failure, so a failed cold-start replay can
+    // leave that write behind; the next start replays all three steps and
+    // overwrites it. There is no compensating rollback.
+    expect(calls.map(call => call.url)).toEqual([
+      `${HOST_URL}api/credentials/set`,
+      `${HOST_URL}api/settings/replace`,
+    ])
+  })
+
+  it('fetches desktop-config from the gateway with the Bearer session token and validates the response fields', async () => {
     const { calls, send } = recorder((url) => {
       if (url.includes('desktop-config')) return Response.json(CONFIG)
       return okReply(url, { rpcId: '' })

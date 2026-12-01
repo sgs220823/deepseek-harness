@@ -35,6 +35,9 @@
  * Failure semantics are entry-specific (spec #126 review): a cold-start replay
  * failure only logs (`#108`: the local workspace stays usable), while a
  * first-login handoff failure never opens the workspace (`#131` contract).
+ * An unreachable gateway performs no configuration write at all; a replay whose
+ * RPCs fail after the first step may leave earlier writes behind, and the next
+ * start replays the whole configuration over them (no rollback, no transaction).
  * @module @deepseek-ai/dsh-desktop/tianjian-session
  */
 

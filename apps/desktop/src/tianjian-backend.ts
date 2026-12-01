@@ -18,13 +18,10 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import type { TianjianAccountRole } from './tianjian-account.ts'
+import { isTianjianAccountRole, type TianjianAccountRole } from './tianjian-account.ts'
 import { TIANJIAN_DESKTOP_CONFIG_PATH, TIANJIAN_GATEWAY_TOKEN_REF } from './tianjian-gateway.ts'
 
-/** Gateway roles the desktop contract knows; the account menu renders these only. */
-const TIANJIAN_ROLES: readonly string[] = ['super-admin', 'org-admin', 'user']
-
-/** desktop-config response (same shape as the gateway's `desktop-config.ts`; only shell-consumed fields are validated). */
+/** desktop-config response (same fields as the gateway's `desktop-config.ts`; only shell-consumed fields are validated). */
 export interface TianjianDesktopConfig {
   readonly version: number
   readonly account: {
@@ -77,6 +74,9 @@ export interface TianjianBackend {
   fetchDesktopConfig(token: string): Promise<TianjianDesktopConfig>
   /**
    * Push the configuration in contract order (resolves only when every step succeeded).
+   * A failure aborts the remaining steps but does not roll back earlier writes:
+   * a failed cold-start replay can leave the credential or providers behind, and
+   * the next start replays all three steps and overwrites them.
    * @param token - session token (written into the credentials reference for the instance's LLM plugin).
    * @param config - the desktop-config response.
    */
@@ -85,7 +85,7 @@ export interface TianjianBackend {
   unsetGatewayToken(): Promise<void>
 }
 
-/** Plain JSON-object check (RPC envelope and response-shape validation). */
+/** Plain JSON-object check (RPC envelope and response JSON validation). */
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -112,16 +112,13 @@ function localePreference(namespaces: unknown[]): string | null {
 /** Validate the desktop-config response (version/account fields/default-model pair). */
 function parseDesktopConfig(body: unknown): TianjianDesktopConfig {
   if (!record(body) || body.version !== 1 || !record(body.account) || !record(body.gateway)
-    || typeof body.gateway.origin !== 'string' || !record(body.llm) || !record(body.llm.providers)
-    || !record(body.llm.defaultModel)
-    || typeof body.llm.defaultModel.route !== 'string' || body.llm.defaultModel.route === ''
-    || typeof body.llm.defaultModel.model !== 'string' || body.llm.defaultModel.model === '') {
+    || typeof body.gateway.origin !== 'string' || !record(body.llm)) {
     throw new Error('desktop tianjian: invalid desktop-config response')
   }
   const account = body.account
   if (typeof account.id !== 'number' || typeof account.username !== 'string'
     || (account.display_name !== null && typeof account.display_name !== 'string')
-    || typeof account.role !== 'string' || !TIANJIAN_ROLES.includes(account.role)) {
+    || !isTianjianAccountRole(account.role)) {
     throw new Error('desktop tianjian: invalid desktop-config account')
   }
   const llm = body.llm
@@ -136,7 +133,7 @@ function parseDesktopConfig(body: unknown): TianjianDesktopConfig {
       id: account.id,
       username: account.username,
       display_name: account.display_name,
-      role: account.role as TianjianAccountRole,
+      role: account.role,
     },
     gateway: { origin: body.gateway.origin },
     llm: {
