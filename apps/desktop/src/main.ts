@@ -57,6 +57,7 @@ import {
   readTianjianSessionToken,
 } from './tianjian-login-window.ts'
 import { TianjianSessionController, probeTianjianSession } from './tianjian-session.ts'
+import { seedTianjianProfilePatch } from './tianjian-profile.ts'
 import { DesktopUpdateJournal } from './update-journal.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
 import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './update-schedule.ts'
@@ -390,6 +391,10 @@ async function main(): Promise<void> {
   // time (packaged builds fail fast without it; development falls back to the
   // local dev gateway). The login window and session probe only ever use it.
   const gatewayOrigin = resolveTianjianGatewayOrigin(process.env.DSH_TIANJIAN_GATEWAY_URL, app.isPackaged)
+  // TianJian desktop profile: the first creation disables the official DeepSeek
+  // LLM/account rows; the Host's initProfile leaves the owner-controlled patch
+  // untouched afterwards (the seeded file already exists).
+  seedTianjianProfilePatch(paths.profile)
   // Dock and Finder launches inherit only launchd's environment; every Host shares one login-shell read.
   const loginShellRead = new AbortController()
   // The probe runs in its own process group, which outlives Desktop unless the read is aborted.

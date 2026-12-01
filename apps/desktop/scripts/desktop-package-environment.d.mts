@@ -27,6 +27,14 @@ export function loadDesktopPackageEnvironment(
 ): NodeJS.ProcessEnv
 
 /**
+ * Require a valid TianJian gateway origin: packaged builds fail without it — the
+ * address is baked into the main bundle and cannot be changed at runtime.
+ * @param environment Selected release settings.
+ * @returns The normalized gateway origin.
+ */
+export function resolveTianjianGatewayUrl(environment: NodeJS.ProcessEnv): string
+
+/**
  * Validate the packaging mode before preparation without invoking a token or Apple's services.
  * @param environment Selected local defaults or file-owned release settings.
  * @param target Selected release target.
