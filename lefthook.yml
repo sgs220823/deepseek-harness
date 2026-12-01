@@ -3,6 +3,8 @@
 # Install: `node scripts/install-lefthook.mjs` (runs automatically via postinstall).
 
 pre-commit:
+  # Stop later jobs when an earlier one fails (the fork isolation guard runs first).
+  piped: true
   jobs:
     - name: tj fork isolation guard
       run: node scripts/tj-guards/fork-discipline.mjs
