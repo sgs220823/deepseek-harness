@@ -12,7 +12,7 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { connectTianjianBackend, type TianjianDesktopConfig } from '../src/tianjian-backend.ts'
-import { TIANJIAN_GATEWAY_TOKEN_REF } from '../src/tianjian-gateway.ts'
+import { TIANJIAN_DESKTOP_CONFIG_PATH, TIANJIAN_GATEWAY_TOKEN_REF } from '../src/tianjian-gateway.ts'
 
 const HOST_URL = 'http://127.0.0.1:19387/'
 const HOST_COOKIE = 'dsh-desktop-session=host-secret'
@@ -104,6 +104,49 @@ describe('connectTianjianBackend', () => {
     for (const call of calls) {
       expect((call.body as { rpcId: string }).rpcId).toMatch(/^[0-9a-f-]{36}$/u)
     }
+  })
+
+  it('applies a 200 desktop-config in the fixed handoff order after the gateway read', async () => {
+    const { calls, send } = recorder((url, request) => {
+      if (url === `${GATEWAY}${TIANJIAN_DESKTOP_CONFIG_PATH}`) return Response.json(CONFIG)
+      return okReply(url, request)
+    })
+    const backend = connect(send)
+    const config = await backend.fetchDesktopConfig('session-token')
+    await backend.applyConfiguration('session-token', config)
+    expect(calls.map(call => call.url)).toEqual([
+      `${GATEWAY}${TIANJIAN_DESKTOP_CONFIG_PATH}`,
+      `${HOST_URL}api/credentials/set`,
+      `${HOST_URL}api/settings/replace`,
+      `${HOST_URL}api/settings/update`,
+    ])
+    expect(calls[0]!.init).toMatchObject({
+      method: 'GET', headers: { authorization: 'Bearer session-token' },
+    })
+    expect(calls[1]!.body).toMatchObject({
+      method: 'credentials/set',
+      payload: { args: { ref: TIANJIAN_GATEWAY_TOKEN_REF, value: 'session-token' } },
+    })
+    expect(calls[2]!.body).toMatchObject({
+      method: 'settings/replace',
+      payload: { args: { ns: 'llm-pi-ai', section: { providers: CONFIG.llm.providers } } },
+    })
+    expect(calls[3]!.body).toMatchObject({
+      method: 'settings/update',
+      payload: { args: { ns: 'agent-default-model', patch: { provider: 'tianjian', model: 'deepseek-v4-flash' } } },
+    })
+  })
+
+  it('stops the handoff when an earlier RPC fails (no later writes)', async () => {
+    const { calls, send } = recorder((url, request) => {
+      if (url.endsWith('/api/credentials/set')) {
+        return Response.json({ type: 'server-response', rpcId: request.rpcId, result: { ok: false } })
+      }
+      return okReply(url, request)
+    })
+    const backend = connect(send)
+    await expect(backend.applyConfiguration('session-token', CONFIG)).rejects.toThrow('Web RPC failed')
+    expect(calls.map(call => call.url)).toEqual([`${HOST_URL}api/credentials/set`])
   })
 
   it('fetches desktop-config from the gateway with the Bearer session token and validates the shape', async () => {

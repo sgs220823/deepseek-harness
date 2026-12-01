@@ -402,6 +402,8 @@ vi.mock('../src/project-manager.ts', () => ({
 
   },
 }))
+const profileSeed = vi.hoisted(() => ({ seed: vi.fn<(profileDir: string) => boolean>(() => false) }))
+vi.mock('../src/tianjian-profile.ts', () => ({ seedTianjianProfilePatch: profileSeed.seed }))
 vi.mock('../src/host-process.ts', async importOriginal => ({
   ...await importOriginal<typeof import('../src/host-process.ts')>(), DesktopHostProcess: harness.FakeHost,
 }))
@@ -516,6 +518,7 @@ beforeEach(() => {
   testAuth.login.mockResolvedValue('cancelled')
   vi.useFakeTimers()
   harness.reset()
+  profileSeed.seed.mockReset().mockReturnValue(false)
   const userData = mkdtempSync(join(tmpdir(), 'dsh-main-user-data-'))
   onTestFinished(() => { rmSync(userData, { recursive: true, force: true }) })
   harness.app.getPath.mockImplementation(name => name === 'userData' ? userData : join(userData, `desktop-test-${name}`))
@@ -3116,6 +3119,15 @@ describe('desktop main startup', () => {
     expect(harness.dialog.showErrorBox).not.toHaveBeenCalled()
   })
 
+  it('seeds the TianJian desktop profile patch before preparing the profile', async () => {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    expect(profileSeed.seed).toHaveBeenCalledExactlyOnceWith('desktop-test-profile')
+    expect(profileSeed.seed.mock.invocationCallOrder[0]!).toBeLessThan(harness.applyRelease.mock.invocationCallOrder[0]!)
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+  })
+
   it('fails an unpackaged launch that receives no primary runtime directory', async () => {
     harness.app.isPackaged = false
     vi.stubEnv('DSH_DESKTOP_PRIMARY_RUNTIME_DIR', undefined)
@@ -3214,6 +3226,29 @@ describe('desktop main startup', () => {
     await vi.advanceTimersByTimeAsync(600)
     await vi.waitFor(() => { expect(mainWindow.show).toHaveBeenCalledOnce() })
     expect(harness.applyConfiguration).toHaveBeenCalledOnce()
+    expect(loginWindow.destroyed).toBe(true)
+  })
+
+  it('keeps the login window when the configuration handoff fails, then retries', async () => {
+    harness.loginSession.cookies.get.mockResolvedValue([])
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    harness.hosts[0]!.ready.resolve()
+    await vi.waitFor(() => { expect(harness.windows).toHaveLength(2) })
+    const mainWindow = harness.windows[0]!
+    const loginWindow = harness.windows[1]!
+    harness.loginSession.cookies.get.mockResolvedValue([{ name: 'tj_session', value: 'fresh-token' }])
+    harness.applyConfiguration.mockRejectedValueOnce(new Error('desktop-config HTTP 401'))
+    await vi.advanceTimersByTimeAsync(600)
+    // A failed handoff never enters the workspace: the login window stays for another attempt.
+    expect(loginWindow.destroyed).toBe(false)
+    expect(mainWindow.show).not.toHaveBeenCalled()
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('config push failed'))
+    await vi.advanceTimersByTimeAsync(600)
+    await vi.waitFor(() => { expect(mainWindow.show).toHaveBeenCalledOnce() })
+    expect(harness.applyConfiguration).toHaveBeenCalledTimes(2)
     expect(loginWindow.destroyed).toBe(true)
   })
 
