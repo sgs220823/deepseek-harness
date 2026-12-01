@@ -2,6 +2,10 @@
 
 DeepSeek Harness is an all-plugin Cordis agent harness. Read [docs/architecture.md](docs/architecture.md) before changing `packages/`; follow [docs/AGENTS.md](docs/AGENTS.md) for documentation.
 
+## TianJian fork isolation
+
+This checkout serves the TianJian fork. The guarded integration branches are `tj/rebuild` (rebuild line) and `tj/desktop` (desktop line). On the main checkout, a non-merge commit directly on either branch is allowed only for release, version-bump, and upstream-follow operations with `TJ_ALLOW_DIRECT_TJ_COMMIT=1`; shell edits happen in a `tj/wip-*` linked worktree and merge back. `scripts/tj-guards/fork-discipline.mjs` runs first in `pre-commit` and enforces this list, failing closed when Git state is undeterminable. This section is the single source of truth for the policy and the protected set: update it together with the guard's `PROTECTED_BRANCHES` when a line is renamed (for example, `tj/desktop` becomes `tj/desktop-legacy` at cutover).
+
 ## Pre-stable APIs and released Session data
 
 Public APIs are pre-stable; update every consumer. Follow [version/status](docs/session-format-status.md) and [type acknowledgements](docs/cookbook/reviewing-persistence-type-changes.md). [Adjacent migration](.agents/notes/implemented/architecture/2026-08-31-released-session-format-migrations.md) may add a version-named successor but never move, overwrite, or delete committed generations; predecessors imply neither fallback nor downgrade support. SQLite uses monotonic `SCHEMA_VERSION`.
