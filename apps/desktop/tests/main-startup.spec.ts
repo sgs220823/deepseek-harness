@@ -1,15 +1,13 @@
 import { parsePluginOperationRecord } from '@deepseek-ai/dsh-plugin-manager/diagnostic'
 import type { DesktopHostProcessOptions } from '../src/host-process.ts'
-import type { AccountView } from '@deepseek-ai/dsh-deepseek-account/types'
 import { WINDOWS_TITLEBAR_HEIGHT } from '../src/windows-layout.ts'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import type { MenuItemConstructorOptions, MessageBoxOptions } from 'electron'
+import type { BrowserWindowConstructorOptions, MenuItemConstructorOptions, MessageBoxOptions } from 'electron'
 import { DESKTOP_IPC, type DesktopUpdateState } from '../src/ipc.ts'
-import { WELCOME_IPC } from '../src/welcome-api.ts'
 import { MANDATORY_IPC } from '../src/mandatory-update-ipc.ts'
 import { DesktopHostFatalError, DesktopHostUncleanExitError } from '../src/host-process.ts'
 import { en, zh } from '../src/locale.ts'
@@ -211,10 +209,28 @@ const harness = await vi.hoisted(async () => {
       }
     }),
   })
-  let accountListener: ((state: AccountView) => void) | undefined
   let analyticsEnabled = true
-  let analyticsEnabledListener: ((enabled: boolean) => void) | undefined
   const analytics = vi.fn(async (_event: unknown) => {})
+  const loginSession = {
+    cookies: {
+      get: vi.fn(async () => [{ name: 'tj_session', value: 'tianjian-test-token' }]),
+      remove: vi.fn(async () => {}),
+    },
+  }
+  const netFetch = vi.fn(async (input: string | URL | Request): Promise<Response> => {
+    const url = input instanceof Request ? input.url : input.toString()
+    if (url.endsWith('/api/auth/me')) return Response.json({ user: { id: 1, username: 'admin', role: 'super-admin', disabled: false } })
+    return Response.json({})
+  })
+  const readLocalePreference = vi.fn(async (): Promise<string | null> => null)
+  const fetchDesktopConfig = vi.fn(async () => ({
+    version: 1,
+    account: { id: 1, username: 'admin', display_name: null, role: 'super-admin' },
+    gateway: { origin: 'http://gateway.internal.test:8080' },
+    llm: { providers: {}, defaultModel: { route: 'tianjian', model: 'deepseek-v4-flash' } },
+  }) as never)
+  const applyConfiguration = vi.fn(async () => {})
+  const unsetGatewayToken = vi.fn(async () => {})
   const nativeTheme = new class extends EventEmitter {
     themeSource = 'system'
     systemDark = false
@@ -233,23 +249,15 @@ const harness = await vi.hoisted(async () => {
   return {
     failWindow(error: Error) { windowFailure = error },
     windows, views, hosts, handlers, app, FakeWindow, FakeView, FakeHost, powerMonitor, nativeTheme, analytics,
+    loginSession, netFetch, readLocalePreference, fetchDesktopConfig, applyConfiguration, unsetGatewayToken,
     trays, FakeTray, backgroundNotice, shellDialog,
-    menu, popup, socketHeaders: vi.fn(), connectWelcome: vi.fn(), removeLegacyHostCookies: vi.fn(async () => {}), hostCookies: {},
+    menu, popup, socketHeaders: vi.fn(), connectTianjian: vi.fn(), removeLegacyHostCookies: vi.fn(async () => {}), hostCookies: {},
     loginShell, readLoginShell, updateCheck, updateDownload, updateInstall,
     platformDispose,
     platformCloseAndWait,
 
     get analyticsEnabled() { return analyticsEnabled },
-    set analyticsEnabled(value: boolean) { analyticsEnabled = value; analyticsEnabledListener?.(value) },
-    watchAccount: (
-      listener: (state: AccountView) => void, _failed: () => void, _expired: () => void,
-      onAnalyticsEnabledChanged?: (enabled: boolean) => void,
-    ) => {
-      analyticsEnabledListener = onAnalyticsEnabledChanged
-      accountListener = listener
-      return () => { accountListener = undefined; analyticsEnabledListener = undefined }
-    },
-    publishAccount(state: AccountView) { accountListener?.(state) },
+    set analyticsEnabled(value: boolean) { analyticsEnabled = value },
     ipcOn: vi.fn<(channel: string, listener: (event: { sender: unknown; senderFrame: unknown }, ...args: unknown[]) => void) => void>(),
     get updateState() { return updateState },
     set updateState(value: DesktopUpdateState) { updateState = value },
@@ -286,7 +294,17 @@ const harness = await vi.hoisted(async () => {
     set pluginsEnabled(value: boolean) { pluginsEnabled = value },
     set closeWindowsOnQuit(value: boolean) { closeWindowsOnQuit = value },
     reset() {
-      accountListener = undefined
+      loginSession.cookies.get.mockReset().mockResolvedValue([{ name: 'tj_session', value: 'tianjian-test-token' }])
+      loginSession.cookies.remove.mockReset().mockResolvedValue(undefined)
+      netFetch.mockReset().mockImplementation(async (input: string | URL | Request): Promise<Response> => {
+        const url = input instanceof Request ? input.url : input.toString()
+        if (url.endsWith('/api/auth/me')) return Response.json({ user: { id: 1, username: 'admin', role: 'super-admin', disabled: false } })
+        return Response.json({})
+      })
+      readLocalePreference.mockReset().mockResolvedValue(null)
+      fetchDesktopConfig.mockReset()
+      applyConfiguration.mockReset().mockResolvedValue(undefined)
+      unsetGatewayToken.mockReset().mockResolvedValue(undefined)
       windows.length = 0
       views.length = 0; hosts.length = 0; handlers.clear(); app.removeAllListeners()
       trays.length = 0
@@ -335,6 +353,7 @@ vi.mock('electron', () => ({
   dialog: harness.dialog,
   shell: { openExternal: harness.openExternal, showItemInFolder: harness.showItemInFolder },
   nativeTheme: harness.nativeTheme,
+  net: { fetch: harness.netFetch },
   ipcMain: {
     on: harness.ipcOn,
     handle: (channel: string, handler: InvokeHandler) => {
@@ -344,10 +363,13 @@ vi.mock('electron', () => ({
     removeHandler: (channel: string) => { harness.handlers.delete(channel) },
   },
   Menu: { setApplicationMenu: harness.menu.setApplicationMenu, buildFromTemplate: harness.menu },
-  session: { defaultSession: {
-    on: vi.fn(), cookies: harness.hostCookies,
-    setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn(), webRequest: { onBeforeSendHeaders: harness.socketHeaders },
-  } },
+  session: {
+    defaultSession: {
+      on: vi.fn(), cookies: harness.hostCookies,
+      setPermissionCheckHandler: vi.fn(), setPermissionRequestHandler: vi.fn(), webRequest: { onBeforeSendHeaders: harness.socketHeaders },
+    },
+    fromPartition: vi.fn(() => harness.loginSession),
+  },
   protocol: { registerSchemesAsPrivileged: vi.fn(), handle: harness.protocolHandle },
   powerMonitor: harness.powerMonitor,
   Tray: harness.FakeTray,
@@ -446,16 +468,16 @@ vi.mock('../src/platform-view.ts', async importOriginal => ({
     dispose(): Promise<void> { return harness.platformDispose() }
   },
 }))
-vi.mock('../src/welcome-backend.ts', () => ({
-  connectDesktopWelcome: (...args: unknown[]) => {
-    harness.connectWelcome(...args)
+vi.mock('../src/tianjian-backend.ts', () => ({
+  connectTianjianBackend: (...args: unknown[]) => {
+    harness.connectTianjian(...args)
     return {
       analyticsEnabled: async () => harness.analyticsEnabled,
       report: harness.analytics,
-      readLocalePreference: async () => null,
-      read: async (): Promise<unknown> => (await harness.hosts.at(-1)!.fetch()).json() as Promise<unknown>,
-      save: async () => ({ ok: true }),
-      account: { watch: harness.watchAccount, state: async () => ({ status: 'signed-out', attempt: null }) },
+      readLocalePreference: harness.readLocalePreference,
+      fetchDesktopConfig: harness.fetchDesktopConfig,
+      applyConfiguration: harness.applyConfiguration,
+      unsetGatewayToken: harness.unsetGatewayToken,
     }
   },
 }))
@@ -515,6 +537,7 @@ beforeEach(() => {
   vi.stubEnv('DSH_DESKTOP_MANDATORY_UPDATE_CONFIG', undefined)
   vi.stubEnv('DSH_DESKTOP_UPDATE_JOURNAL_DIR', undefined)
   vi.stubEnv('DSH_CLIENT_VERSION', '1.2.3')
+  vi.stubEnv('DSH_TIANJIAN_GATEWAY_URL', 'http://gateway.internal.test:8080')
   harness.analyticsEnabled = true
 })
 
@@ -1240,33 +1263,6 @@ describe('desktop main startup', () => {
     expect(harness.windows[0]!.options).toMatchObject({ backgroundColor: color })
   })
 
-  describe.each(['win32', 'darwin'] as const)('Host theme on %s', (platform) => {
-    it.each([
-      ['light', true, '#f9fafb'], ['dark', false, '#1b1b1c'],
-      ['system', true, '#1b1b1c'], ['system', false, '#f9fafb'],
-    ] as const)('applies %s with system dark=%s before revealing the workspace', async (source, systemDark, color) => {
-      vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
-      harness.nativeTheme.systemDark = systemDark
-      await import('../src/main.ts')
-      await harness.preparing.promise
-      const window = harness.windows[0]!
-      expect(window.show).not.toHaveBeenCalled()
-      harness.prepared.resolve()
-      await harness.hostStarted.promise
-      const host = harness.hosts[0]!
-      host.fetch.mockResolvedValue(Response.json({ hasApiKey: true, localePreference: null, themePreference: source }))
-      window.show.mockImplementation(() => {
-        expect(harness.nativeTheme.themeSource).toBe(source)
-        if (platform === 'win32') expect(window.setBackgroundColor).toHaveBeenLastCalledWith(color)
-        else expect(window.options).toMatchObject({ backgroundColor: '#00000000', vibrancy: 'sidebar' })
-      })
-      host.ready.resolve()
-      await Promise.resolve(invoke(DESKTOP_IPC.boot))
-      await vi.waitFor(() => { expect(window.show).toHaveBeenCalledOnce() })
-      expect(host.fetch).toHaveBeenCalledOnce()
-    })
-  })
-
   it('tracks effective appearance changes and removes the listener when closed', async () => {
     await import('../src/main.ts')
     await harness.preparing.promise
@@ -1521,73 +1517,6 @@ describe('desktop main startup', () => {
     } finally { harness.app.name = originalName }
   })
 
-  it.each([
-    ['darwin', 'Command+,'],
-    ['win32', 'Control+,'],
-  ] as const)('gates Settings menu availability across welcome, workspace, window restore, sign-out, and mandatory updates (%s)', async (platform, expectedAccelerator) => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform)
-    harness.embeddedPolicy = { origin: 'https://policy.example.com', allowedPageOrigins: ['https://downloads.example.com'] }
-    const policyFetch = vi.fn<typeof fetch>()
-      .mockImplementation(async () => Response.json({ code: 0, data: { biz_code: 0, biz_data: null } }))
-    vi.stubGlobal('fetch', policyFetch)
-    await import('../src/main.ts')
-    await harness.preparing.promise
-    harness.prepared.resolve()
-    await harness.hostStarted.promise
-    const host = harness.hosts[0]!
-    host.fetch.mockResolvedValueOnce(Response.json({ loggedIn: false, hasApiKey: false, writable: true, localePreference: null, themePreference: 'system' }))
-    host.ready.resolve()
-    await vi.waitFor(() => { expect(harness.windows).toHaveLength(2) })
-    const mainWindow = harness.windows[0]!
-    const welcomeWindow = harness.windows[1]!
-    const registered = await Promise.resolve(invoke(DESKTOP_IPC.shortcutsGet, 'app', [
-      { id: 'settings.open', defaults: { 'desktop:macos': { code: 'Comma', modifiers: ['primary'] }, 'desktop:windows': { code: 'Comma', modifiers: ['primary'] } } },
-    ])) as { revision: string }
-
-    const settingsItem = () => applicationMenuItems().find(item => item.id === 'dsh-settings-open')!
-    expect(settingsItem()).toMatchObject({ label: en.settingsMenu, enabled: false, accelerator: expectedAccelerator })
-    mainWindow.show.mockClear()
-    mainWindow.webContents.send.mockClear()
-    ;(settingsItem().click as () => void)()
-    expect(mainWindow.show).not.toHaveBeenCalled()
-    expect(mainWindow.webContents.send).not.toHaveBeenCalled()
-
-    await harness.handlers.get(WELCOME_IPC.skip)!({ sender: welcomeWindow.webContents, senderFrame: welcomeWindow.webContents.mainFrame })
-    expect(settingsItem()).toMatchObject({ label: en.settingsMenu, enabled: true, accelerator: expectedAccelerator })
-
-    mainWindow.minimized = true
-    mainWindow.visible = false
-    mainWindow.focused = false
-    mainWindow.restore.mockClear()
-    mainWindow.show.mockClear()
-    mainWindow.focus.mockClear().mockImplementationOnce(() => { mainWindow.focused = true })
-    mainWindow.webContents.send.mockClear()
-    ;(settingsItem().click as () => void)()
-    expect(mainWindow.restore).toHaveBeenCalledOnce()
-    expect(mainWindow.show).toHaveBeenCalledOnce()
-    expect(mainWindow.focus).toHaveBeenCalledOnce()
-    expect(mainWindow.webContents.send).toHaveBeenCalledWith(DESKTOP_IPC.shortcutsInput, {
-      kind: 'menu', commandId: 'settings.open', revision: registered.revision,
-    })
-
-    host.fetch.mockResolvedValueOnce(Response.json({ loggedIn: false, hasApiKey: false }))
-    harness.publishAccount({ status: 'credential-stored', attempt: null, links: { usageUrl: '', topUpUrl: '' } })
-    harness.publishAccount({ status: 'signed-out', attempt: null, links: { usageUrl: '', topUpUrl: '' } })
-    await vi.waitFor(() => { expect(settingsItem().enabled).toBe(false) })
-    expect(harness.windows.length).toBeGreaterThanOrEqual(3)
-    const reopenedWelcome = harness.windows[2]!
-    await harness.handlers.get(WELCOME_IPC.skip)!({
-      sender: reopenedWelcome.webContents, senderFrame: reopenedWelcome.webContents.mainFrame,
-    })
-    expect(settingsItem().enabled).toBe(true)
-
-    policyFetch.mockResolvedValueOnce(Response.json({ code: 40005,
-      data: { show_content: { title: 'Update', detail: 'Required' }, desktop_app_link: 'https://downloads.example.com/' } }))
-    await invoke(DESKTOP_IPC.updatesOpen, 'app')
-    await harness.policyBlocked.promise
-    expect(settingsItem().enabled).toBe(false)
-  })
-
   it.each(['http:', 'https:'] as const)('passes the %s Host cookie explicitly and attaches socket credentials only to the owned application origin and window', async (protocol) => {
     await import('../src/main.ts')
     await harness.preparing.promise
@@ -1596,7 +1525,9 @@ describe('desktop main startup', () => {
     harness.hosts[0]!.url = `${protocol}//127.0.0.1:3080/`
     harness.hosts[0]!.ready.resolve()
     await Promise.resolve(invoke(DESKTOP_IPC.boot))
-    expect(harness.connectWelcome).toHaveBeenCalledWith(`${protocol}//127.0.0.1:3080/`, 'dsh-desktop-session=test-private')
+    expect(harness.connectTianjian).toHaveBeenCalledWith(
+      `${protocol}//127.0.0.1:3080/`, 'dsh-desktop-session=test-private', expect.any(Function), 'http://gateway.internal.test:8080',
+    )
     expect(harness.removeLegacyHostCookies).toHaveBeenCalledWith(harness.hostCookies, `${protocol}//127.0.0.1:3080/`)
     const handler = harness.socketHeaders.mock.calls[0]![1] as (
       details: { url: string; webContentsId: number; requestHeaders: Record<string, string> },
@@ -1629,18 +1560,16 @@ describe('desktop main startup', () => {
     harness.hosts[0]!.ready.resolve()
     await Promise.resolve(invoke(DESKTOP_IPC.boot))
     await vi.waitFor(() => { expect(console.error).toHaveBeenCalledWith('desktop: legacy Host cookie cleanup failed', failure) })
-    expect(harness.connectWelcome).toHaveBeenCalled()
+    expect(harness.connectTianjian).toHaveBeenCalled()
   })
 
-  it('shares login key discovery with onboarding and rejects foreign renderers', async () => {
+  it('reports no official API-key onboarding entry and rejects foreign renderers', async () => {
     await readyForUpdate()
     const window = harness.windows[0]!
     const handler = harness.handlers.get(DESKTOP_IPC.onboardingApiKey)!
     const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame }
-    await vi.waitFor(async () => { expect(await handler(event)).toBe(true) })
-    harness.hosts.at(-1)!.fetch.mockResolvedValueOnce(Response.json({ hasApiKey: false }))
-    await expect(handler(event)).resolves.toBe(false)
-    await expect(handler({ ...event, sender: {} })).rejects.toThrow()
+    expect(handler(event)).toBe(false)
+    expect(() => handler({ ...event, sender: {} })).toThrow()
   })
 
   it('enlarges only an active onboarding window and keeps its size after completion', async () => {
@@ -3212,21 +3141,21 @@ describe('desktop main startup', () => {
     expect(harness.hosts).toHaveLength(1)
   })
 
-  it('keeps recovery visible when the backend fails during the welcome preference read', async () => {
-    const preferences = Promise.withResolvers<Response>()
+  it('keeps recovery visible when the backend fails during the locale preference read', async () => {
+    const preferences = Promise.withResolvers<string | null>()
     await import('../src/main.ts')
     await harness.preparing.promise
     harness.prepared.resolve()
     await harness.hostStarted.promise
     const host = harness.hosts[0]!
-    host.fetch.mockReturnValueOnce(preferences.promise)
+    harness.readLocalePreference.mockReturnValueOnce(preferences.promise)
     const startup = expect(Promise.resolve(invoke(DESKTOP_IPC.boot))).rejects.toThrow('Desktop Host is unavailable')
     host.ready.resolve()
-    await vi.waitFor(() => { expect(host.fetch).toHaveBeenCalledOnce() })
+    await vi.waitFor(() => { expect(harness.readLocalePreference).toHaveBeenCalledOnce() })
     host.exited.resolve()
     host.options.onFailure!(new Error('backend exited during startup preferences'))
     await harness.dialogShown.promise
-    preferences.resolve(Response.json({ hasApiKey: true, localePreference: null }))
+    preferences.resolve(null)
     await startup
     expect(harness.windows[0]!.urls).not.toContain('http://127.0.0.1:3080/')
     const failureDialog = harness.dialog.showMessageBox.mock.calls[0]![0] as { detail: string }
@@ -3253,42 +3182,67 @@ describe('desktop main startup', () => {
     expect(window.urls).toEqual(['dsh-app://app/'])
     expect(harness.windows).toHaveLength(1)
   })
-})
 
-it.each(['failed', 'expired'] as const)('focuses DSH once when browser authorization becomes %s', async (phase) => {
-  await import('../src/main.ts')
-  await harness.preparing.promise
-  harness.prepared.resolve()
-  await harness.hostStarted.promise
-  harness.hosts[0]!.ready.resolve()
-  await Promise.resolve(invoke(DESKTOP_IPC.boot))
-  const window = harness.windows[0]!
-  window.focus.mockClear()
-  const state: AccountView = {
-    status: 'signed-out', links: { usageUrl: 'https://platform.deepseek.com/usage', topUpUrl: 'https://platform.deepseek.com/top_up' },
-    attempt: { id: 'test-failed-attempt' as NonNullable<AccountView['attempt']>['id'], phase },
-  }
-  harness.publishAccount(state)
-  harness.publishAccount(state)
-  expect(window.focus).toHaveBeenCalledTimes(1)
-})
+  it('opens the gateway login window without a session, then enters the workspace after login', async () => {
+    harness.loginSession.cookies.get.mockResolvedValue([])
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    harness.hosts[0]!.ready.resolve()
+    await vi.waitFor(() => { expect(harness.windows).toHaveLength(2) })
+    const mainWindow = harness.windows[0]!
+    const loginWindow = harness.windows[1]!
+    expect(loginWindow.options).toMatchObject({
+      title: en.aboutProduct,
+      width: 600,
+      height: 700,
+      webPreferences: {
+        partition: 'persist:tianjian-gateway',
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
+      },
+    })
+    expect((loginWindow.options as BrowserWindowConstructorOptions).webPreferences?.preload).toBeUndefined()
+    expect(loginWindow.urls).toEqual(['http://gateway.internal.test:8080/login'])
+    expect(mainWindow.show).not.toHaveBeenCalled()
+    // The login page writes the session cookie; the poll probes it, pushes the
+    // configuration, closes the login window and shows the workspace.
+    harness.loginSession.cookies.get.mockResolvedValue([{ name: 'tj_session', value: 'fresh-token' }])
+    await vi.advanceTimersByTimeAsync(600)
+    await vi.waitFor(() => { expect(mainWindow.show).toHaveBeenCalledOnce() })
+    expect(harness.applyConfiguration).toHaveBeenCalledOnce()
+    expect(loginWindow.destroyed).toBe(true)
+  })
 
-it.each([['light', false], ['dark', true]] as const)('opens Platform authorization in the effective %s palette', async (theme, shouldUseDarkColors) => {
-  await import('../src/main.ts')
-  await harness.preparing.promise
-  harness.prepared.resolve()
-  await harness.hostStarted.promise
-  harness.hosts[0]!.ready.resolve()
-  await Promise.resolve(invoke(DESKTOP_IPC.boot))
-  harness.nativeTheme.shouldUseDarkColors = shouldUseDarkColors
-  const state: AccountView = {
-    status: 'signed-out', links: { usageUrl: 'https://platform.deepseek.com/usage', topUpUrl: 'https://platform.deepseek.com/top_up' },
-    attempt: { id: 'test-theme-attempt' as NonNullable<AccountView['attempt']>['id'], phase: 'waiting-browser',
-      authorizeUrl: 'https://platform.deepseek.com/dsh/authorize?state=state-1' },
-  }
-  harness.publishAccount(state)
-  harness.publishAccount(state)
-  expect(harness.openExternal).toHaveBeenCalledExactlyOnceWith(`https://platform.deepseek.com/dsh/authorize?state=state-1&theme=${theme}`)
+  it('clears an expired session cookie and returns to the gateway login window', async () => {
+    harness.netFetch.mockResolvedValueOnce(new Response(null, { status: 401 }))
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    harness.hosts[0]!.ready.resolve()
+    await vi.waitFor(() => { expect(harness.windows).toHaveLength(2) })
+    expect(harness.windows[1]!.urls).toEqual(['http://gateway.internal.test:8080/login'])
+    expect(harness.loginSession.cookies.remove).toHaveBeenCalledWith('http://gateway.internal.test:8080', 'tj_session')
+    expect(harness.applyConfiguration).not.toHaveBeenCalled()
+  })
+
+  it('enters the workspace without configuration when the gateway is unreachable', async () => {
+    harness.netFetch.mockRejectedValueOnce(new Error('ECONNREFUSED'))
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const mainWindow = harness.windows[0]!
+    harness.hosts[0]!.ready.resolve()
+    await vi.waitFor(() => { expect(mainWindow.show).toHaveBeenCalledOnce() })
+    expect(harness.windows).toHaveLength(1)
+    expect(harness.fetchDesktopConfig).not.toHaveBeenCalled()
+    expect(harness.applyConfiguration).not.toHaveBeenCalled()
+  })
 })
 
 it('disables native product events for a disabled Desktop launch', async () => {

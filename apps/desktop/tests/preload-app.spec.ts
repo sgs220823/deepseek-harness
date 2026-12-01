@@ -153,7 +153,7 @@ it.each(['dsh-app://app/', 'dsh-app://shell/plugin-manager.html', 'https://examp
   },
 )
 
-it('moves welcome-entry focus to the document without changing keyboard tab order', async () => {
+it('moves login-entry focus to the document without changing keyboard tab order', async () => {
   const dom = new JSDOM('<body><button>Sidebar</button><input></body>')
   try {
     vi.stubGlobal('document', dom.window.document)
