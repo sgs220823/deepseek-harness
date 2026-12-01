@@ -1,9 +1,11 @@
 import type { Stats } from 'node:fs'
+import { globSync, readFileSync } from 'node:fs'
 import { TIANJIAN_WEB_PLUGIN_FIXTURE } from './fixtures/tianjian-web-plugin.ts'
 import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { Packager, type Configuration, type PlatformSpecificBuildOptions } from 'app-builder-lib'
 import { readAsar } from 'app-builder-lib/out/asar/asar.js'
 import { getFileMatchers, type FileMatcher } from 'app-builder-lib/out/fileMatcher.js'
@@ -149,6 +151,61 @@ it.each([
     await writeFile(file, path)
     const stat = await lstat(file)
     expect(include(file, stat)).toBe(true)
+    expect(unpack(file, stat)).toBe(true)
+    files.push(file)
+    metadata.set(file, stat)
+  }
+  const consoleLog = console.log
+  try {
+    await new AsarPackager({ info: { getWorkspaceRoot: async () => root } }, {
+      defaultDestination: destination, resourcePath: resources, options: { smartUnpack: false }, unpackPattern: unpack,
+    }).pack([{ src: appDir, destination, files, metadata }])
+  } finally { console.log = consoleLog }
+  const archive = await readAsar(join(resources, 'app.asar'))
+  for (const path of paths) {
+    expect(archive.getFile(join(...path.split('/'))).unpacked).toBe(true)
+    expect(await readFile(join(resources, 'app.asar.unpacked', path), 'utf8')).toBe(path)
+  }
+})
+
+it.each([
+  ['win32', 'x64'], ['darwin', 'arm64'],
+] as const)('unpacks every published client asset for streaming on %s/%s', async (platform, arch) => {
+  const root = await mkdtemp(join(tmpdir(), 'desktop-client-assets-'))
+  onTestFinished(() => rm(root, { recursive: true, force: true }))
+  const appDir = join(root, 'app')
+  const resources = join(root, 'resources')
+  const destination = join(resources, 'app')
+  await mkdir(resources, { recursive: true })
+  // The Host package-asset route opens these files as read streams, and Electron's
+  // packed ASAR supports readFile but not open, so each published asset must be
+  // unpacked. Derive the exporters from their manifests so a new one fails here.
+  const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url))
+  const exporters = globSync('packages/*/*/package.json', { cwd: repositoryRoot })
+    .map(file => JSON.parse(readFileSync(join(repositoryRoot, file), 'utf8')) as { name: string; exports?: Record<string, string> })
+    .filter(manifest => manifest.exports?.['./assets/*'] === './lib/assets/*')
+  expect(exporters.length).toBeGreaterThan(0)
+  const paths = exporters.map((manifest) => {
+    expect(manifest.name.startsWith('@deepseek-ai/dsh-client-')).toBe(true)
+    return `dsh/node_modules/${manifest.name}/lib/assets/asset-0123456789ab.png`
+  })
+  const desktopConfig = createElectronBuilderConfig({
+    DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE,
+    DSH_DESKTOP_APP_ID: 'com.example.client-assets', DSH_DESKTOP_UNSIGNED: '1',
+    DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
+    DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
+  }, platform, arch)
+  const config: Configuration = { asarUnpack: [...desktopConfig.asarUnpack] }
+  const options = { defaultSrc: appDir, globalOutDir: root, customBuildOptions: {}, macroExpander: (value: string) => value }
+  const unpackMatchers = getFileMatchers(config, 'asarUnpack', destination, options)!
+  const unpack = (file: string, stat: Stats): boolean => unpackMatchers.some(matcher => matcher.createFilter()(file, stat))
+  const files: string[] = []
+  const metadata = new Map<string, Stats>()
+  for (const path of paths) {
+    const file = join(appDir, path)
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, path)
+    const stat = await lstat(file)
     expect(unpack(file, stat)).toBe(true)
     files.push(file)
     metadata.set(file, stat)
