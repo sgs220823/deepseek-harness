@@ -4,7 +4,7 @@ DeepSeek Harness is an all-plugin Cordis agent harness. Read [docs/architecture.
 
 ## TianJian fork isolation
 
-This checkout serves the TianJian fork. `tj/rebuild` and `tj/desktop` are guarded integration branches: on the main checkout, non-merge commits directly on either are allowed only for release, version-bump, and upstream-follow operations with `TJ_ALLOW_DIRECT_TJ_COMMIT=1`; shell edits happen in a `tj/wip-*` linked worktree and merge back. `scripts/tj-guards/fork-discipline.mjs` runs first in `pre-commit`, enforcing the list and failing closed on undeterminable Git state. This section is the single source of truth for the policy and protected set: update it with the guard's `PROTECTED_BRANCHES` when renaming a line (e.g. `tj/desktop` → `tj/desktop-legacy` at cutover).
+This checkout serves the TianJian fork. The integration branch is `tj/desktop` (the rebuilt line; `tj/rebuild` was its rebuild-phase name, renamed at cutover). The pre-cutover line is kept as `tj/desktop-legacy`. Both `tj/desktop` and `tj/desktop-legacy` are guarded: on the main checkout, non-merge commits directly on either are allowed only for release, version-bump, and upstream-follow operations with `TJ_ALLOW_DIRECT_TJ_COMMIT=1`; shell edits happen in a `tj/wip-*` linked worktree and merge back. `scripts/tj-guards/fork-discipline.mjs` runs first in `pre-commit`, enforcing the list and failing closed on undeterminable Git state. This section is the single source of truth for the policy and protected set: update it with the guard's `PROTECTED_BRANCHES` when renaming a line.
 
 ## Pre-stable APIs and released Session data
 

@@ -18,7 +18,7 @@ import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 /** 受保护的集成分支；清单与策略见 fork 仓 AGENTS.md「TianJian fork isolation」。 */
-const PROTECTED_BRANCHES = ['tj/rebuild', 'tj/desktop']
+const PROTECTED_BRANCHES = ['tj/desktop', 'tj/desktop-legacy']
 
 const POLICY_FOOTER = [
   '  仅 release/bump/跟上游等运营操作可放行：TJ_ALLOW_DIRECT_TJ_COMMIT=1 git commit ...',
@@ -73,7 +73,7 @@ function protectedBranchMessage(branch) {
   return [
     `✋ fork 隔离守卫：主 checkout 不允许直改集成分支 ${branch}（非 merge 提交）。`,
     '  壳层改动请走 wip worktree（从集成分支切出）：',
-    '    git worktree add -b tj/wip-<名> <tmp>/fork-wt-<名> tj/rebuild   # 或 tj/desktop',
+    '    git worktree add -b tj/wip-<名> <tmp>/fork-wt-<名> tj/desktop   # 旧线为 tj/desktop-legacy',
     '    干完合回集成分支（git merge）后：git worktree remove 即删。',
     '  仅 release/bump/跟上游等运营操作可放行：',
     '    TJ_ALLOW_DIRECT_TJ_COMMIT=1 git commit ...            # Git Bash',

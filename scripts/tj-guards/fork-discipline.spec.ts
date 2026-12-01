@@ -112,7 +112,7 @@ function runGuard(cwd: string, environment: NodeJS.ProcessEnv = {}): { status: n
   return { status: result.status, stderr: result.stderr }
 }
 
-/** Leave the fixture in a real merge state: MERGE_HEAD exists, HEAD is on tj/rebuild. */
+/** Leave the fixture in a real merge state: MERGE_HEAD exists, HEAD is on tj/desktop. */
 function mergingRepository(): string {
   const root = repository()
   writeFileSync(join(root, 'base.txt'), 'base\n')
@@ -122,7 +122,7 @@ function mergingRepository(): string {
   writeFileSync(join(root, 'side.txt'), 'side\n')
   git(root, ['add', 'side.txt'])
   git(root, ['commit', '-m', 'side'])
-  git(root, ['checkout', '-b', 'tj/rebuild', 'main'])
+  git(root, ['checkout', '-b', 'tj/desktop', 'main'])
   writeFileSync(join(root, 'rebuild.txt'), 'rebuild\n')
   git(root, ['add', 'rebuild.txt'])
   git(root, ['commit', '-m', 'rebuild'])
@@ -139,7 +139,7 @@ function rebasingRepository(): string {
   git(root, ['checkout', '-b', 'side'])
   writeFileSync(join(root, 'conflict.txt'), 'side\n')
   git(root, ['commit', '-am', 'side'])
-  git(root, ['checkout', '-b', 'tj/rebuild', 'main'])
+  git(root, ['checkout', '-b', 'tj/desktop', 'main'])
   writeFileSync(join(root, 'conflict.txt'), 'rebuild\n')
   git(root, ['commit', '-am', 'rebuild'])
   const rebase = gitResult(root, ['rebase', 'side'])
@@ -148,44 +148,55 @@ function rebasingRepository(): string {
 }
 
 describe('fork-discipline guard', { timeout: 20_000 }, () => {
-  it('blocks a non-merge commit on tj/rebuild in the main checkout', () => {
+  it('blocks a non-merge commit on tj/desktop in the main checkout', () => {
     const root = repository()
-    git(root, ['checkout', '-b', 'tj/rebuild'])
+    git(root, ['checkout', '-b', 'tj/desktop'])
 
     const result = runGuard(root)
 
     expect(result.status).toBe(1)
-    expect(result.stderr).toContain('tj/rebuild')
+    expect(result.stderr).toContain('tj/desktop')
   })
 
-  it('keeps protecting the legacy integration branch tj/desktop', () => {
+  it('keeps protecting the legacy line tj/desktop-legacy', () => {
     const root = repository()
-    git(root, ['checkout', '-b', 'tj/desktop'])
+    git(root, ['checkout', '-b', 'tj/desktop-legacy'])
 
-    expect(runGuard(root).status).toBe(1)
+    const result = runGuard(root)
+
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('tj/desktop-legacy')
+  })
+
+  it('no longer protects the pre-cutover rebuild name tj/rebuild', () => {
+    // tj/rebuild was the rebuild-phase name of the integration branch; cutover renamed it to tj/desktop.
+    const root = repository()
+    git(root, ['checkout', '-b', 'tj/rebuild'])
+
+    expect(runGuard(root).status).toBe(0)
   })
 
   it('allows a linked worktree even when it is on an integration branch', () => {
     const root = repository()
     const worktree = join(root, 'wt')
-    git(root, ['worktree', 'add', '-b', 'tj/rebuild', worktree])
+    git(root, ['worktree', 'add', '-b', 'tj/desktop', worktree])
 
     expect(runGuard(worktree).status).toBe(0)
   })
 
   it('blocks a main checkout whose path contains a worktrees directory segment', () => {
     const root = repository('worktrees', 'main-checkout')
-    git(root, ['checkout', '-b', 'tj/rebuild'])
+    git(root, ['checkout', '-b', 'tj/desktop'])
 
     const result = runGuard(root)
 
     expect(result.status).toBe(1)
-    expect(result.stderr).toContain('tj/rebuild')
+    expect(result.stderr).toContain('tj/desktop')
   })
 
   it('blocks from a subdirectory of the main checkout', () => {
     const root = repository()
-    git(root, ['checkout', '-b', 'tj/rebuild'])
+    git(root, ['checkout', '-b', 'tj/desktop'])
     const subdirectory = join(root, 'nested')
     mkdirSync(subdirectory)
 
@@ -226,7 +237,7 @@ describe('fork-discipline guard', { timeout: 20_000 }, () => {
     writeFileSync(join(root, 'conflict.txt'), 'side\n')
     git(root, ['commit', '-am', 'side'])
     const sideCommit = git(root, ['rev-parse', 'HEAD']).trim()
-    git(root, ['checkout', '-b', 'tj/rebuild', 'main'])
+    git(root, ['checkout', '-b', 'tj/desktop', 'main'])
     writeFileSync(join(root, 'conflict.txt'), 'rebuild\n')
     git(root, ['commit', '-am', 'rebuild'])
     const cherryPick = gitResult(root, ['cherry-pick', sideCommit])
@@ -235,7 +246,7 @@ describe('fork-discipline guard', { timeout: 20_000 }, () => {
     const result = runGuard(root)
 
     expect(result.status).toBe(1)
-    expect(result.stderr).toContain('tj/rebuild')
+    expect(result.stderr).toContain('tj/desktop')
   })
 
   it('blocks when the git state cannot be determined', () => {
@@ -250,7 +261,7 @@ describe('fork-discipline guard', { timeout: 20_000 }, () => {
 
   it('allows the TJ_ALLOW_DIRECT_TJ_COMMIT escape hatch', () => {
     const root = repository()
-    git(root, ['checkout', '-b', 'tj/rebuild'])
+    git(root, ['checkout', '-b', 'tj/desktop'])
 
     expect(runGuard(root, { TJ_ALLOW_DIRECT_TJ_COMMIT: '1' }).status).toBe(0)
   })
