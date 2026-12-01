@@ -21,6 +21,17 @@ const SHARED_SETTING = /^(?:DSH_TIANJIAN_(?:GATEWAY_URL|WEB_PLUGIN_DIR)|DSH_DESK
 const WINDOWS_SETTING = /^DSH_DESKTOP_WINDOWS_(?:CER_FILE|SIGNTOOL|KEY_CONTAINER|TOKEN_PIN|SIGNATURE_CACHE_DIR|SIGNATURE_CACHE_CONCURRENCY|PACK_CONCURRENCY|COMPRESSION_LEVEL)$/u
 const MACOS_SETTING = /^(?:DSH_DESKTOP_MACOS_(?:SIGNING_IDENTITY|TEAM_ID|SIGNATURE_CACHE_DIR|PACK_CONCURRENCY|ZIP_COMPRESSION_LEVEL|DOWNLOAD_PROXY|NOTARIZATION_PROXY)|APPLE_(?:API_KEY|API_KEY_ID|API_ISSUER|ID|APP_SPECIFIC_PASSWORD|TEAM_ID|KEYCHAIN|KEYCHAIN_PROFILE)|CSC_(?:LINK|KEY_PASSWORD))$/u
 const AMBIENT_RELEASE_SETTING = /^(?:DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|MANDATORY_UPDATE_.*|WINDOWS_.*|MACOS_.*)|APPLE_.*|(?:WIN_)?CSC_.*|DOWNLOAD_(?:TEST|PROD)_.*)$/iu
+// TianJian build inputs (gateway origin, shared plugin directory) are owned by
+// the selected configuration file/preset: a shell export must not leak into a
+// release package. Local unsigned macOS builds keep passing them through the
+// ambient environment (see .env.macos.example); localMacOSPackageEnvironment
+// therefore filters release settings only.
+const AMBIENT_TIANJIAN_SETTING = /^DSH_TIANJIAN_/iu
+/** @type {readonly string[]} */
+export const TIANJIAN_WEB_PLUGIN_PIECES = ['package.json', 'src/host.ts', 'dist/client.js']
+// Destination inside the application resources. `apps/desktop/src/tianjian-profile.ts`
+// resolves the same path at runtime; keep the two constants in lockstep.
+export const TIANJIAN_WEB_PLUGIN_RESOURCE_DIR = 'tianjian-plugins/tianjian-web'
 
 /**
  * Select local macOS test defaults without reading dotenv files or inheriting release settings.
@@ -95,7 +106,8 @@ export function loadDesktopPackageEnvironment(platform, environment = process.en
     settings.DOWNLOAD_TEST_RELEASE_ID = releaseId
   }
   return {
-    ...Object.fromEntries(Object.entries(environment).filter(([name]) => !AMBIENT_RELEASE_SETTING.test(name))),
+    ...Object.fromEntries(Object.entries(environment)
+      .filter(([name]) => !AMBIENT_RELEASE_SETTING.test(name) && !AMBIENT_TIANJIAN_SETTING.test(name))),
     ...settings,
     ...(environment.DSH_DESKTOP_UPDATE_CHANNEL === undefined ? {} : { DSH_DESKTOP_UPDATE_CHANNEL: environment.DSH_DESKTOP_UPDATE_CHANNEL }),
     ...(preset === undefined ? {} : { DSH_PACKAGING_PRESET: preset }),
@@ -147,18 +159,19 @@ export function resolveTianjianGatewayUrl(environment) {
 /**
  * Resolve the packaged shared workbench plugin (spec #126, ticket #132): the build
  * copies the platform repository's `tianjian-web` package into the application
- * resources so web and desktop load the same account-menu plugin. Absent means the
- * build ships without the plugin; when provided the package pieces must be complete.
+ * resources so web and desktop load the same account-menu plugin. The directory is
+ * required for every package build; its three package pieces must be complete.
  * @param {NodeJS.ProcessEnv} environment Selected release settings.
- * @returns {string | undefined} Absolute plugin directory, or undefined when unset.
+ * @returns {string} Absolute plugin directory.
+ * @throws {Error} unset/blank, relative, or incomplete plugin directory.
  */
 export function resolveTianjianWebPluginDir(environment) {
   const value = environment.DSH_TIANJIAN_WEB_PLUGIN_DIR?.trim()
-  if (value === undefined || value === '') return undefined
+  if (value === undefined || value === '') {
+    throw new Error('desktop package: DSH_TIANJIAN_WEB_PLUGIN_DIR is required (point it at the built platform web package)')
+  }
   if (!isAbsolute(value)) throw new Error('desktop package: DSH_TIANJIAN_WEB_PLUGIN_DIR must be an absolute directory')
-  /** @type {readonly string[]} */
-  const required = ['package.json', join('src', 'host.ts'), join('dist', 'client.js')]
-  for (const relativePath of required) {
+  for (const relativePath of TIANJIAN_WEB_PLUGIN_PIECES) {
     try {
       if (!statSync(join(value, relativePath)).isFile()) throw new Error('not a file')
       accessSync(join(value, relativePath), constants.R_OK)

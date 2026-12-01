@@ -73,7 +73,7 @@ macOS 和 Windows 未签名安装包使用与本地 Web 构建相同的本地化
 
 本地 Windows 命令通过 `DSH_PACKAGING_CONFIG_DIR` 指定机器配置绝对目录，通过 `DSH_PACKAGING_PRESET` 选择 `test` 或 `production`。加载器读取 `presets/<preset>.env`；签名命令另读 `secrets/windows-signing.env`。相对证书和 SignTool 路径以声明它们的文件所在目录为基准。公开 preset 拒绝凭据，签名文件不能覆盖公开配置。配置缺失立即失败，不回退到 `.env.windows`；不选择 preset 的命令保留原 dotenv 行为。未签名和仅准备 preset 不读取签名文件。缓存维护也只读取公开 preset 配置。签名测试包还需现有下载 origin 和 release ID，但无需上传凭据。本地 preset 命令使用 `--build-version auto` 时仅按本地产物编号；Actions 使用运行编号和重试次数。
 
-面向业务平台的桌面构建还要求 `DSH_TIANJIAN_GATEWAY_URL`：主进程包内置的裸 `http(s)` origin，缺失或非 origin 值会在构建前失败。可选设置 `DSH_TIANJIAN_WEB_PLUGIN_DIR` 指向已构建共享工作台插件的绝对目录（`package.json`、`src/host.ts`、`dist/client.js`）；打包会把这三件复制到 `resources/tianjian-plugins/tianjian-web`，profile 首建以 `file://` 插入该插件。未设置时不携带账号菜单。两者都是公开 preset 字段。
+面向业务平台的桌面构建必须设置 `DSH_TIANJIAN_GATEWAY_URL`（主进程包内置的裸 `http(s)` origin）与 `DSH_TIANJIAN_WEB_PLUGIN_DIR`（已构建共享工作台插件的绝对目录，含 `package.json`、`src/host.ts`、`dist/client.js` 三件）；缺失、非 origin 或三件不全都会让 `--check` 与打包 configuration 阶段在构建前失败。打包会把这三件复制到 `resources/tianjian-plugins/tianjian-web`，profile 首建以 `file://` 插入该插件。两者都是公开 preset 字段，只认选中的配置文件或 preset：shell 导出的同名环境变量在发布打包时一律忽略。本地 macOS 未签名构建是例外，仍从 ambient 环境读取这两项。
 
 两个手动打包工作流都接受 `test_release_id`。留空沿用机器 preset；非空值必须是 32 位小写十六进制字符串，且仅允许 test preset。加载器通过 `PACKAGE_TEST_RELEASE_ID` 应用覆盖值，不修改 preset 文件。同一平台连续升级测试需使用相同值。轮换默认值只影响后续构建：已安装客户端保留原更新地址，旧对象仍可访问，除非另行删除。随机前缀降低地址的可发现性，但不提供下载身份认证。
 

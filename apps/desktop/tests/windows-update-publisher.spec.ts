@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module'
+import { TIANJIAN_WEB_PLUGIN_FIXTURE } from './fixtures/tianjian-web-plugin.ts'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -54,6 +55,7 @@ describe('Windows update publisher', () => {
     vi.stubEnv('DSH_DESKTOP_MANDATORY_UPDATE_CONFIG', JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }))
     vi.stubEnv('DSH_DESKTOP_TARGET_PLATFORM', 'win32')
     vi.stubEnv('DSH_DESKTOP_UNSIGNED', '1')
+    vi.stubEnv('DSH_TIANJIAN_WEB_PLUGIN_DIR', TIANJIAN_WEB_PLUGIN_FIXTURE)
   })
   afterAll(() => vi.unstubAllEnvs())
 
@@ -79,6 +81,7 @@ describe('Windows update publisher', () => {
     const { createElectronBuilderConfig } = await import('../electron-builder.config.mjs')
     await withCertificate({ CN: 'Publisher', O: 'Company', C: 'CN' }, async (file, signTool) => {
       const config = createElectronBuilderConfig({
+        DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE,
         DSH_DESKTOP_APP_ID: 'com.example.publisher-test',
         DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
         DSH_DESKTOP_MANDATORY_UPDATE_PROD_ORIGIN: 'https://policy.example.com',

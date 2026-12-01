@@ -11,7 +11,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest'
-import { connectTianjianBackend, type TianjianDesktopConfig } from '../src/tianjian-backend.ts'
+import { connectTianjianBackend, TianjianConfigUnauthorizedError, type TianjianDesktopConfig } from '../src/tianjian-backend.ts'
 import { TIANJIAN_DESKTOP_CONFIG_PATH, TIANJIAN_GATEWAY_TOKEN_REF } from '../src/tianjian-gateway.ts'
 
 const HOST_URL = 'http://127.0.0.1:19387/'
@@ -172,13 +172,18 @@ describe('connectTianjianBackend', () => {
     await expect(backend.fetchDesktopConfig('t')).rejects.toThrow('invalid desktop-config')
   })
 
-  it('rejects a failed gateway call for desktop-config', async () => {
-    const { send } = recorder((url) => {
-      if (url.includes('desktop-config')) return new Response(null, { status: 401 })
-      return okReply(url, { rpcId: '' })
-    })
-    const backend = connect(send)
-    await expect(backend.fetchDesktopConfig('t')).rejects.toThrow('desktop-config HTTP 401')
+  it('reports a rejected gateway credential as a typed unauthorized error', async () => {
+    for (const status of [401, 403]) {
+      const { send } = recorder((url) => {
+        if (url.includes('desktop-config')) return new Response(null, { status })
+        return okReply(url, { rpcId: '' })
+      })
+      const backend = connect(send)
+      const failure = await backend.fetchDesktopConfig('t').catch((error: unknown) => error)
+      expect(failure).toBeInstanceOf(TianjianConfigUnauthorizedError)
+      expect((failure as TianjianConfigUnauthorizedError).status).toBe(status)
+      expect((failure as Error).message).toContain(`desktop-config HTTP ${String(status)}`)
+    }
   })
 
   it('reads the locale preference from the settings document', async () => {

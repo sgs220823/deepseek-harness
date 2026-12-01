@@ -1249,7 +1249,7 @@ export const pt = {
   reportRevealFailed: 'Não foi possível abrir o local do relatório. Use o caminho abaixo para encontrar o arquivo.',
   startupReinstallAdvice: 'Se os arquivos do aplicativo estiverem ausentes ou danificados, feche o aplicativo e reinstale-o. Suas tarefas são armazenadas separadamente.',
   exitApplication: 'Sair',
-  signOutMenu: 'Sair',
+  signOutMenu: 'Encerrar sessão',
   tianjianLoginUnavailableTitle: 'Página de login indisponível',
   tianjianLoginUnavailableMessage: 'Não foi possível carregar a página de login do gateway TianJian. Verifique a rede e tente novamente.',
   tianjianLoginRetry: 'Tentar novamente',

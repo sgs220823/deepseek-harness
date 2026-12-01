@@ -233,6 +233,10 @@ When the login page cannot load (for example, the gateway is unreachable), the s
 
 The login window uses the 600 × 700 entry layout with native window controls and macOS menu vibrancy or Windows acrylic. The window title is the official product name; the page inside is the gateway login page, so the login semantics and copy stay with the TianJian platform. The window uses a dedicated persistent session partition (`persist:tianjian-gateway`), no preload, `nodeIntegration=false`, `contextIsolation=true`, `sandbox=true`, and `webSecurity=true`. Navigation is restricted to the gateway origin; external sites and new windows are denied. The shell reads and clears the `tj_session` Cookie from this partition, and the token never reaches a local renderer. The TianJian platform owns the login page and its credential handling; the Desktop shell only sizes and sandboxes the window.
 
+### Account menu and sign-out
+
+The workbench account menu is the shared `tianjian-web` plugin, inserted into the desktop profile on first creation from the packaged `resources/tianjian-plugins/tianjian-web` package. The application document exposes one narrow bridge, `window.__DSH_TIANJIAN_ACCOUNT__`, with `read()` (the identity from the last successful `desktop-config`) and `signOut()`. The identity is also cached as `tianjian-account.json` in the user-data directory (identity fields only, never the session token) so an offline cold start still shows the account menu. The application menu carries the same sign-out entry; it is enabled only inside the workspace, and both entries collapse into one in-flight sign-out that clears the `tj_session` Cookie, unsets the `DSH_TIANJIAN_GATEWAY_TOKEN` credential, hides the workspace, and shows the login window again without touching the local instance or the pushed providers. Signing in again replays the whole configuration.
+
 <a id="package"></a>
 
 ## Package

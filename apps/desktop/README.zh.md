@@ -233,6 +233,10 @@ Desktop 在 Host 就绪后、工作区打开前启动天鉴登录层。存在已
 
 登录窗沿用 600 × 700 的入口布局，包含原生窗口控件，并使用 macOS menu vibrancy 或 Windows acrylic。窗口标题为官方产品名；窗内是天鉴登录页，登录语义与文案归天鉴平台。窗口使用独立的持久化会话分区（`persist:tianjian-gateway`），无 preload，`nodeIntegration=false`、`contextIsolation=true`、`sandbox=true`、`webSecurity=true`；导航限制在网关来源内，外部站点和新窗口一律拒绝。壳从该分区读取并清除 `tj_session` Cookie，token 不会到达本地渲染进程。天鉴平台负责登录页及其凭据处理；Desktop 壳只负责窗口尺寸与沙箱边界。
 
+### 账号菜单与退出登录
+
+工作台账号菜单由共享 `tianjian-web` 插件提供：profile 首建时从打包资源 `resources/tianjian-plugins/tianjian-web` 插入。应用文档只暴露一个窄桥 `window.__DSH_TIANJIAN_ACCOUNT__`，含 `read()`（最近一次成功 `desktop-config` 的身份）与 `signOut()`。身份还会以 `tianjian-account.json` 缓存在 userData 目录（仅身份字段，绝不含会话 token），因此网关不可达的离线冷启动仍能显示账号菜单。应用菜单提供同一个退出登录入口；它只在工作台内可用，两个入口并发时合并为一次退出：清 `tj_session` Cookie、unset `DSH_TIANJIAN_GATEWAY_TOKEN` 凭据、隐藏工作台并重新显示登录窗，不销毁本机实例、不改动已下发的 providers。重新登录会完整重放配置。
+
 <a id="package"></a>
 
 ## 打包

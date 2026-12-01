@@ -56,7 +56,7 @@ function makeDeps(): FakeDeps {
     readCookie: vi.fn(async () => undefined),
     clearCookie: vi.fn(async () => { calls.push('clearCookie') }),
     probe: vi.fn(async () => 'valid' as const),
-    prepare: vi.fn(async () => { calls.push('poll:prepare') }),
+    prepare: vi.fn(async () => { calls.push('poll:prepare'); return 'applied' as const }),
     showLogin: vi.fn(async () => {
       calls.push('showLogin')
       const window = makeWindow()
@@ -114,6 +114,17 @@ describe('cold start', () => {
     const outcome = await controller.start()
     expect(outcome).toBe('login')
     expect(deps.calls).toEqual(['clearCookie', 'showLogin'])
+  })
+
+  it('desktop-config 401 on the cold-start replay → clears the cookie and opens the login window', async () => {
+    // A session can expire between the probe and the config read. The stale
+    // `tj_session` must not survive into the next poll, and the workspace never opens.
+    deps.readCookie = vi.fn(async () => 'expired-between-probe-and-config')
+    deps.prepare = vi.fn(async () => { deps.calls.push('prepare'); return 'unauthorized' as const })
+    const outcome = await controller.start()
+    expect(outcome).toBe('login')
+    expect(deps.calls).toEqual(['prepare', 'clearCookie', 'showLogin'])
+    expect(vi.mocked(deps.enterWorkspace)).not.toHaveBeenCalled()
   })
 
   it('unreachable gateway → enters the workspace without writing any configuration', async () => {
@@ -182,6 +193,7 @@ describe('login-window polling', () => {
     deps.prepare = vi.fn(async () => {
       deps.calls.push('poll:prepare')
       await handoff.promise
+      return 'applied' as const
     })
     await controller.start()
     await vi.advanceTimersByTimeAsync(5)
@@ -206,6 +218,7 @@ describe('login-window polling', () => {
     deps.prepare = vi.fn(async () => {
       deps.calls.push('poll:prepare')
       await handoff.promise
+      return 'applied' as const
     })
     await controller.start()
     await vi.advanceTimersByTimeAsync(5)
@@ -229,6 +242,7 @@ describe('login-window polling', () => {
     deps.prepare = vi.fn(async () => {
       deps.calls.push('poll:prepare')
       await handoff.promise
+      return 'applied' as const
     })
     await controller.start()
     await vi.advanceTimersByTimeAsync(5)
@@ -253,6 +267,39 @@ describe('login-window polling', () => {
     expect(vi.mocked(deps.enterWorkspace)).not.toHaveBeenCalled()
   })
 
+  it('desktop-config 401 during the login handoff → clears the cookie and waits for a fresh login', async () => {
+    // The login page wrote a token, but the gateway rejects it while reading the
+    // config. The cookie is cleared so the next poll cannot replay the same token
+    // and the user can sign in again; the workspace never opens.
+    let token: string | undefined
+    deps.readCookie = vi.fn(async () => token)
+    deps.clearCookie = vi.fn(async () => {
+      deps.calls.push('clearCookie')
+      token = undefined
+    })
+    deps.prepare = vi.fn(async () => { deps.calls.push('prepare'); return 'unauthorized' as const })
+    await controller.start()
+    token = 'stale-token'
+    await vi.advanceTimersByTimeAsync(30)
+    expect(deps.calls).toEqual(['showLogin', 'prepare', 'clearCookie'])
+    expect(vi.mocked(deps.prepare)).toHaveBeenCalledOnce()
+    expect(vi.mocked(deps.enterWorkspace)).not.toHaveBeenCalled()
+    expect(deps.windows[0]!.isDestroyed()).toBe(false)
+  })
+
+  it('re-showing the login window keeps a single poll loop', async () => {
+    // `showLogin` reuses the open window (for example a cancelled quit). The
+    // schedulePoll call must replace the pending timer instead of stacking a
+    // second loop that would double every cookie read.
+    let reads = 0
+    deps.readCookie = vi.fn(async () => { reads += 1; return undefined })
+    await controller.start()
+    await controller.showLogin()
+    await vi.advanceTimersByTimeAsync(25)
+    // One cold-start read plus polls at 0/10/20; a stacked loop would double them.
+    expect(reads).toBe(4)
+  })
+
   it('prepare fails → stays on the login window and retries the whole handoff', async () => {
     let reads = 0
     deps.readCookie = vi.fn(async () => {
@@ -264,6 +311,7 @@ describe('login-window polling', () => {
       deps.calls.push('poll:prepare')
       failures += 1
       if (failures < 2) throw new Error('RPC failed')
+      return 'applied' as const
     })
     await controller.start()
     // First poll: the handoff fails → the login window stays and a retry is scheduled.

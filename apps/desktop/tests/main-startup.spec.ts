@@ -14,6 +14,9 @@ import { en, zh } from '../src/locale.ts'
 import { DesktopUpdatePreparationError } from '../src/update-error.ts'
 import { writeCrashReport } from '../src/crash-report.ts'
 import { runOperationReportJob } from '../src/operation-report-job.ts'
+import { TianjianConfigUnauthorizedError } from '../src/tianjian-backend.ts'
+import { readCachedTianjianAccount, writeCachedTianjianAccount } from '../src/tianjian-account.ts'
+import { TIANJIAN_WEB_PLUGIN_FIXTURE } from './fixtures/tianjian-web-plugin.ts'
 
 type InvokeEvent = { sender?: unknown; senderFrame: { url: string } }
 type InvokeHandler = (event: InvokeEvent, ...args: unknown[]) => unknown
@@ -406,9 +409,17 @@ vi.mock('../src/project-manager.ts', () => ({
 
   },
 }))
-const profileSeed = vi.hoisted(() => ({ seed: vi.fn<(profileDir: string, pluginEntry?: string) => boolean>(() => false) }))
+const profileSeed = vi.hoisted(() => ({
+  seed: vi.fn<(profileDir: string, pluginEntry?: string) => boolean>(() => false),
+  // The real resolver checks the resources for `src/host.ts`; main-startup uses a
+  // symbolic resources path, so the profile module's own tests cover the lookup.
+  resolve: vi.fn<(...args: [boolean, string, string | undefined]) => string | undefined>(
+    () => join('desktop-test-resources', 'tianjian-plugins', 'tianjian-web', 'src', 'host.ts'),
+  ),
+}))
 vi.mock('../src/tianjian-profile.ts', async importOriginal => ({
   ...await importOriginal<typeof import('../src/tianjian-profile.ts')>(),
+  resolveTianjianWebPluginEntry: profileSeed.resolve,
   seedTianjianProfilePatch: profileSeed.seed,
 }))
 vi.mock('../src/host-process.ts', async importOriginal => ({
@@ -477,19 +488,23 @@ vi.mock('../src/platform-view.ts', async importOriginal => ({
     dispose(): Promise<void> { return harness.platformDispose() }
   },
 }))
-vi.mock('../src/tianjian-backend.ts', () => ({
-  connectTianjianBackend: (...args: unknown[]) => {
-    harness.connectTianjian(...args)
-    return {
-      analyticsEnabled: async () => harness.analyticsEnabled,
-      report: harness.analytics,
-      readLocalePreference: harness.readLocalePreference,
-      fetchDesktopConfig: harness.fetchDesktopConfig,
-      applyConfiguration: harness.applyConfiguration,
-      unsetGatewayToken: harness.unsetGatewayToken,
-    }
-  },
-}))
+vi.mock('../src/tianjian-backend.ts', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../src/tianjian-backend.ts')>()
+  return {
+    ...original,
+    connectTianjianBackend: (...args: unknown[]) => {
+      harness.connectTianjian(...args)
+      return {
+        analyticsEnabled: async () => harness.analyticsEnabled,
+        report: harness.analytics,
+        readLocalePreference: harness.readLocalePreference,
+        fetchDesktopConfig: harness.fetchDesktopConfig,
+        applyConfiguration: harness.applyConfiguration,
+        unsetGatewayToken: harness.unsetGatewayToken,
+      }
+    },
+  }
+})
 
 function configureTestAuthPopup(allow: boolean): void {
   const directory = join(harness.app.getPath('userData'), 'desktop')
@@ -526,6 +541,8 @@ beforeEach(() => {
   vi.useFakeTimers()
   harness.reset()
   profileSeed.seed.mockReset().mockReturnValue(false)
+  profileSeed.resolve.mockReset()
+    .mockReturnValue(join('desktop-test-resources', 'tianjian-plugins', 'tianjian-web', 'src', 'host.ts'))
   const userData = mkdtempSync(join(tmpdir(), 'dsh-main-user-data-'))
   onTestFinished(() => { rmSync(userData, { recursive: true, force: true }) })
   harness.app.getPath.mockImplementation(name => name === 'userData' ? userData : join(userData, `desktop-test-${name}`))
@@ -3142,11 +3159,12 @@ describe('desktop main startup', () => {
 
   it('inserts the development tianjian-web plugin directory when configured', async () => {
     harness.app.isPackaged = false
-    vi.stubEnv('DSH_TIANJIAN_WEB_PLUGIN_DIR', ' D:/project/DSH/tianjian/web ')
+    vi.stubEnv('DSH_TIANJIAN_WEB_PLUGIN_DIR', ` ${TIANJIAN_WEB_PLUGIN_FIXTURE} `)
     await import('../src/main.ts')
     await harness.preparing.promise
+    expect(profileSeed.resolve).toHaveBeenCalledExactlyOnceWith(false, 'desktop-test-resources', ` ${TIANJIAN_WEB_PLUGIN_FIXTURE} `)
     expect(profileSeed.seed).toHaveBeenCalledExactlyOnceWith('desktop-test-profile',
-      join('D:/project/DSH/tianjian/web', 'src', 'host.ts'))
+      join('desktop-test-resources', 'tianjian-plugins', 'tianjian-web', 'src', 'host.ts'))
     harness.prepared.resolve()
     await harness.hostStarted.promise
   })
@@ -3340,7 +3358,7 @@ describe('desktop main startup', () => {
     const mainWindow = harness.windows[0]!
     const loginWindow = harness.windows[1]!
     harness.loginSession.cookies.get.mockResolvedValue([{ name: 'tj_session', value: 'fresh-token' }])
-    harness.applyConfiguration.mockRejectedValueOnce(new Error('desktop-config HTTP 401'))
+    harness.applyConfiguration.mockRejectedValueOnce(new Error('Host RPC failed'))
     await vi.advanceTimersByTimeAsync(600)
     // A failed handoff never enters the workspace: the login window stays for another attempt.
     expect(loginWindow.destroyed).toBe(false)
@@ -3363,6 +3381,145 @@ describe('desktop main startup', () => {
     expect(harness.windows[1]!.urls).toEqual(['http://gateway.internal.test:8080/login'])
     expect(harness.loginSession.cookies.remove).toHaveBeenCalledWith('http://gateway.internal.test:8080', 'tj_session')
     expect(harness.applyConfiguration).not.toHaveBeenCalled()
+  })
+
+  it('clears a session rejected by desktop-config and returns to the login window', async () => {
+    // The probe still answers 200 but the token expires before the config read:
+    // the stale cookie must not be replayed and the workspace never opens.
+    harness.fetchDesktopConfig.mockRejectedValueOnce(new TianjianConfigUnauthorizedError(401))
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    harness.hosts[0]!.ready.resolve()
+    await vi.waitFor(() => { expect(harness.windows).toHaveLength(2) })
+    expect(harness.windows[1]!.urls).toEqual(['http://gateway.internal.test:8080/login'])
+    expect(harness.loginSession.cookies.remove).toHaveBeenCalledWith('http://gateway.internal.test:8080', 'tj_session')
+    expect(harness.applyConfiguration).not.toHaveBeenCalled()
+    expect(harness.windows[0]!.show).not.toHaveBeenCalled()
+  })
+
+  it('clears the rejected token when desktop-config answers 401 during the login handoff', async () => {
+    harness.loginSession.cookies.get.mockResolvedValue([])
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    harness.hosts[0]!.ready.resolve()
+    await vi.waitFor(() => { expect(harness.windows).toHaveLength(2) })
+    const mainWindow = harness.windows[0]!
+    let session: { name: string; value: string } | undefined = { name: 'tj_session', value: 'rejected-token' }
+    harness.loginSession.cookies.get.mockImplementation(async () => session === undefined ? [] : [session])
+    harness.loginSession.cookies.remove.mockImplementation(async () => { session = undefined })
+    harness.fetchDesktopConfig.mockRejectedValueOnce(new TianjianConfigUnauthorizedError(401))
+    await vi.advanceTimersByTimeAsync(600)
+    expect(harness.loginSession.cookies.remove).toHaveBeenCalledWith('http://gateway.internal.test:8080', 'tj_session')
+    expect(harness.applyConfiguration).not.toHaveBeenCalled()
+    expect(mainWindow.show).not.toHaveBeenCalled()
+    // The next poll cannot replay the cleared token; the login page gets a fresh
+    // chance to write one.
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(harness.fetchDesktopConfig).toHaveBeenCalledOnce()
+  })
+
+  it('renders the cached account on an offline cold start and loads the workspace once', async () => {
+    const account = { username: 'admin', displayName: null, role: 'super-admin' } as const
+    writeCachedTianjianAccount(harness.app.getPath('userData'), account)
+    harness.netFetch.mockRejectedValueOnce(new Error('ECONNREFUSED'))
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const mainWindow = harness.windows[0]!
+    harness.hosts[0]!.ready.resolve()
+    await vi.waitFor(() => { expect(mainWindow.show).toHaveBeenCalledOnce() })
+    // Offline: no configuration writes, but the workbench account menu still has
+    // the last known identity.
+    expect(harness.fetchDesktopConfig).not.toHaveBeenCalled()
+    expect(invoke(DESKTOP_IPC.tianjianAccountRead, 'app')).toEqual(account)
+    // The pre-login document mounted with the cached identity, so no second load.
+    expect(mainWindow.urls).toEqual(['dsh-app://app/'])
+  })
+
+  it('loads the workspace once when the pushed account matches the cached identity', async () => {
+    writeCachedTianjianAccount(harness.app.getPath('userData'), {
+      username: 'admin', displayName: null, role: 'super-admin',
+    })
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const mainWindow = harness.windows[0]!
+    harness.hosts[0]!.ready.resolve()
+    await vi.waitFor(() => { expect(mainWindow.show).toHaveBeenCalledOnce() })
+    expect(harness.applyConfiguration).toHaveBeenCalledOnce()
+    expect(mainWindow.urls).toEqual(['dsh-app://app/'])
+    expect(invoke(DESKTOP_IPC.tianjianAccountRead, 'app')).toEqual({
+      username: 'admin', displayName: null, role: 'super-admin',
+    })
+  })
+
+  it('reloads the workspace when the pushed account differs from the cached identity', async () => {
+    writeCachedTianjianAccount(harness.app.getPath('userData'), {
+      username: 'previous', displayName: null, role: 'user',
+    })
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const mainWindow = harness.windows[0]!
+    harness.hosts[0]!.ready.resolve()
+    await vi.waitFor(() => { expect(mainWindow.show).toHaveBeenCalledOnce() })
+    expect(mainWindow.urls).toEqual(['dsh-app://app/', 'dsh-app://app/'])
+    expect(invoke(DESKTOP_IPC.tianjianAccountRead, 'app')).toEqual({
+      username: 'admin', displayName: null, role: 'super-admin',
+    })
+    // The cache now holds the pushed identity for the next offline start.
+    expect(readCachedTianjianAccount(harness.app.getPath('userData'))).toEqual({
+      username: 'admin', displayName: null, role: 'super-admin',
+    })
+  })
+
+  it('disables sign-out outside the workspace and collapses concurrent sign-out entries', async () => {
+    harness.loginSession.cookies.get.mockResolvedValue([])
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const mainWindow = harness.windows[0]!
+    harness.hosts[0]!.ready.resolve()
+    await vi.waitFor(() => { expect(harness.windows).toHaveLength(2) })
+    // Before login the login window owns the session: the menu entry is visible but disabled.
+    expect(applicationMenuItems().find(item => item.label === en.signOutMenu)?.enabled).toBe(false)
+    harness.loginSession.cookies.get.mockResolvedValue([{ name: 'tj_session', value: 'fresh-token' }])
+    await vi.advanceTimersByTimeAsync(600)
+    await vi.waitFor(() => { expect(mainWindow.show).toHaveBeenCalledOnce() })
+    const signOut = applicationMenuItems().find(item => item.label === en.signOutMenu)
+    expect(signOut?.enabled).toBe(true)
+    // A menu click and the account bridge race: one sign-out, one login window.
+    harness.loginSession.cookies.get.mockResolvedValue([])
+    ;(signOut!.click as () => void)()
+    ;(signOut!.click as () => void)()
+    void invoke(DESKTOP_IPC.tianjianAccountSignOut, 'app')
+    await vi.waitFor(() => { expect(harness.unsetGatewayToken).toHaveBeenCalledOnce() })
+    expect(harness.loginSession.cookies.remove).toHaveBeenCalledOnce()
+    await vi.waitFor(() => { expect(harness.windows).toHaveLength(3) })
+    expect(applicationMenuItems().find(item => item.label === en.signOutMenu)?.enabled).toBe(false)
+  })
+
+  it('rejects account sign-out from an unowned renderer', async () => {
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const mainWindow = harness.windows[0]!
+    harness.hosts[0]!.ready.resolve()
+    await vi.waitFor(() => { expect(mainWindow.show).toHaveBeenCalledOnce() })
+    await expect(Promise.resolve(invoke(DESKTOP_IPC.tianjianAccountSignOut, 'shell')))
+      .rejects.toThrow('rejected IPC')
+    expect(harness.unsetGatewayToken).not.toHaveBeenCalled()
+    await Promise.resolve(invoke(DESKTOP_IPC.tianjianAccountSignOut, 'app'))
+    await vi.waitFor(() => { expect(harness.unsetGatewayToken).toHaveBeenCalledOnce() })
   })
 
   it('enters the workspace without configuration when the gateway is unreachable', async () => {

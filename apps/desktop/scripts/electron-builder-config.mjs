@@ -28,7 +28,7 @@ import {
 import { resolveDesktopBuildCommit } from './desktop-build-commit.mjs'
 import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
 import { resolveDesktopPolicyEnvironment } from './desktop-policy-environment.mjs'
-import { resolveTianjianWebPluginDir } from './desktop-package-environment.mjs'
+import { resolveTianjianWebPluginDir, TIANJIAN_WEB_PLUGIN_PIECES, TIANJIAN_WEB_PLUGIN_RESOURCE_DIR } from './desktop-package-environment.mjs'
 import { desktopArtifactOutput, desktopTargetBuildPaths, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
 import { installWindowsDirectoryInstaller } from './windows-directory-installer.mjs'
 import { preserveWindowsRuntimeSignature, signWindowsCode } from './windows-runtime-signature.mjs'
@@ -168,11 +168,12 @@ export function createElectronBuilderConfig(
       { from: buildPaths.runtime, to: 'runtime' },
       // Shared workbench plugin (spec #126, ticket #132): the platform repository's
       // built tianjian-web package travels with the app so web and desktop load the
-      // same account menu. Only the pieces the Loader and client module registry read.
-      ...(tianjianWebPluginDir === undefined ? [] : [{
-        from: tianjianWebPluginDir, to: 'tianjian-plugins/tianjian-web',
-        filter: ['package.json', 'src/host.ts', 'dist/client.js'],
-      }]),
+      // same account menu. The directory is required by the release settings; only
+      // the pieces the Loader and client module registry read are copied.
+      {
+        from: tianjianWebPluginDir, to: TIANJIAN_WEB_PLUGIN_RESOURCE_DIR,
+        filter: [...TIANJIAN_WEB_PLUGIN_PIECES],
+      },
       { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
       ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),
