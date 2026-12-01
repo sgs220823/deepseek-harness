@@ -4,8 +4,13 @@
  *
  * Behavior under test: cold start (valid/invalid/unreachable/missing session),
  * login-window polling (success, config failure keeps the login window and
- * retries), window-close semantics, and sign-out. The HTTP probe mapping
- * (200/401/other) is pinned separately.
+ * retries), window-close/dispose semantics for in-flight handoffs, and sign-out.
+ * The HTTP probe mapping (200/401/403/5xx/transport) is pinned separately.
+ *
+ * Failure semantics differ by entry (spec #126 review): a **first-login**
+ * handoff failure stays on the login window and retries, while a **cold-start**
+ * replay failure logs and still enters the workspace offline (#108). The
+ * `#131` "no workspace on any failure" wording covers the first login only.
  * @module @deepseek-ai/dsh-desktop/tests/tianjian-session
  */
 
@@ -120,18 +125,21 @@ describe('cold start', () => {
     expect(vi.mocked(deps.prepare)).not.toHaveBeenCalled()
   })
 
-  it('startup replay failure → logs and still enters the workspace', async () => {
+  it('startup replay failure → logs and still enters the workspace offline', async () => {
     deps.readCookie = vi.fn(async () => 'token-c')
     deps.prepare = vi.fn(async () => { throw new Error('host RPC failed') })
     const outcome = await controller.start()
     expect(outcome).toBe('workspace')
     expect(vi.mocked(deps.enterWorkspace)).toHaveBeenCalledOnce()
+    // #108: a cold start with an effective session never falls back to a login
+    // window when the replay fails; local work continues on the last config.
+    expect(vi.mocked(deps.showLogin)).not.toHaveBeenCalled()
     expect(vi.mocked(deps.log)).toHaveBeenCalledWith(expect.stringContaining('startup config push failed'))
   })
 })
 
 describe('login-window polling', () => {
-  it('cookie appears → probe valid → prepare → close login → workspace', async () => {
+  it('cookie appears → probe valid → prepare → enter workspace → close login', async () => {
     let reads = 0
     deps.readCookie = vi.fn(async () => {
       reads += 1
@@ -139,9 +147,97 @@ describe('login-window polling', () => {
     })
     await controller.start()
     await vi.advanceTimersByTimeAsync(20)
-    expect(deps.calls).toEqual(['showLogin', 'poll:prepare', 'closeLogin', 'enterWorkspace'])
+    // The workspace entry must precede the close: the shell's window-closed
+    // handler treats a close before `enteredWorkspace` as a user cancel
+    // (`app.quit()` / drop the main window).
+    expect(deps.calls).toEqual(['showLogin', 'poll:prepare', 'enterWorkspace', 'closeLogin'])
     expect(vi.mocked(deps.probe)).toHaveBeenCalledWith('token-d')
     expect(deps.windows[0]!.close).toHaveBeenCalledOnce()
+  })
+
+  it('does not close the login window a second time when the workspace entry closed it', async () => {
+    let reads = 0
+    deps.readCookie = vi.fn(async () => {
+      reads += 1
+      return reads === 1 ? undefined : 'token-d2'
+    })
+    deps.enterWorkspace = vi.fn(async () => {
+      deps.calls.push('enterWorkspace')
+      // The shell's enterWorkspace closes the login window itself.
+      deps.windows[0]!.emitClosed()
+    })
+    await controller.start()
+    await vi.advanceTimersByTimeAsync(20)
+    expect(deps.calls).toEqual(['showLogin', 'poll:prepare', 'enterWorkspace'])
+    expect(vi.mocked(deps.closeLogin)).not.toHaveBeenCalled()
+  })
+
+  it('user closes the login window during the handoff → no workspace entry, no close of the destroyed window', async () => {
+    const handoff = Promise.withResolvers<undefined>()
+    let reads = 0
+    deps.readCookie = vi.fn(async () => {
+      reads += 1
+      return reads === 2 ? 'token-g' : undefined
+    })
+    deps.prepare = vi.fn(async () => {
+      deps.calls.push('poll:prepare')
+      await handoff.promise
+    })
+    await controller.start()
+    await vi.advanceTimersByTimeAsync(5)
+    expect(deps.calls).toEqual(['showLogin', 'poll:prepare'])
+    deps.windows[0]!.emitClosed()
+    handoff.resolve(undefined)
+    await vi.advanceTimersByTimeAsync(0)
+    // The handoff result is discarded: the controller neither enters the
+    // workspace nor calls `closeLogin` on the window the user closed.
+    expect(deps.calls).toEqual(['showLogin', 'poll:prepare'])
+    expect(vi.mocked(deps.enterWorkspace)).not.toHaveBeenCalled()
+    expect(vi.mocked(deps.closeLogin)).not.toHaveBeenCalled()
+  })
+
+  it('a stale handoff never acts on a replacement login window', async () => {
+    const handoff = Promise.withResolvers<undefined>()
+    let reads = 0
+    deps.readCookie = vi.fn(async () => {
+      reads += 1
+      return reads === 2 ? 'token-generation' : undefined
+    })
+    deps.prepare = vi.fn(async () => {
+      deps.calls.push('poll:prepare')
+      await handoff.promise
+    })
+    await controller.start()
+    await vi.advanceTimersByTimeAsync(5)
+    deps.windows[0]!.emitClosed()
+    // A new login window opens while the old handoff is still in flight.
+    await controller.showLogin()
+    handoff.resolve(undefined)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.mocked(deps.enterWorkspace)).not.toHaveBeenCalled()
+    expect(vi.mocked(deps.closeLogin)).not.toHaveBeenCalled()
+    expect(deps.windows).toHaveLength(2)
+  })
+
+  it('dispose during the handoff stops the poll and never enters the workspace', async () => {
+    const handoff = Promise.withResolvers<undefined>()
+    let reads = 0
+    deps.readCookie = vi.fn(async () => {
+      reads += 1
+      return reads === 2 ? 'token-h' : undefined
+    })
+    deps.prepare = vi.fn(async () => {
+      deps.calls.push('poll:prepare')
+      await handoff.promise
+    })
+    await controller.start()
+    await vi.advanceTimersByTimeAsync(5)
+    controller.dispose()
+    handoff.resolve(undefined)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(vi.mocked(deps.enterWorkspace)).not.toHaveBeenCalled()
+    expect(vi.mocked(deps.closeLogin)).not.toHaveBeenCalled()
+    expect(deps.readCookie).toHaveBeenCalledTimes(2)
   })
 
   it('cookie appears but the gateway session is invalid → clears the cookie and keeps waiting', async () => {
@@ -177,7 +273,7 @@ describe('login-window polling', () => {
     expect(vi.mocked(deps.log)).toHaveBeenCalledWith(expect.stringContaining('config push failed'))
     // Second poll (next interval): the handoff succeeds → workspace.
     await vi.advanceTimersByTimeAsync(10)
-    expect(deps.calls).toEqual(['showLogin', 'poll:prepare', 'poll:prepare', 'closeLogin', 'enterWorkspace'])
+    expect(deps.calls).toEqual(['showLogin', 'poll:prepare', 'poll:prepare', 'enterWorkspace', 'closeLogin'])
     expect(vi.mocked(deps.enterWorkspace)).toHaveBeenCalledOnce()
   })
 
@@ -230,15 +326,22 @@ describe('sign out', () => {
 describe('probeTianjianSession', () => {
   const origin = 'http://gateway.internal.test:8080'
 
-  it('maps the gateway status onto the session outcome', async () => {
-    const send = vi.fn()
-    send.mockResolvedValueOnce(new Response(null, { status: 200 }))
-    await expect(probeTianjianSession(origin, 'token-a', send)).resolves.toBe('valid')
-    send.mockResolvedValueOnce(new Response(null, { status: 401 }))
-    await expect(probeTianjianSession(origin, 'token-a', send)).resolves.toBe('invalid')
-    send.mockResolvedValueOnce(new Response(null, { status: 503 }))
-    await expect(probeTianjianSession(origin, 'token-a', send)).resolves.toBe('unreachable')
-    send.mockRejectedValueOnce(new Error('ECONNREFUSED'))
+  it.each([
+    [200, 'valid'],
+    [401, 'invalid'],
+    // 403 is an authorization verdict, not a transport outage: the credential
+    // is unusable, so the login window must come back with a cleared cookie.
+    [403, 'invalid'],
+    // 5xx keeps the offline-usable semantics (gateway temporarily down).
+    [500, 'unreachable'],
+    [503, 'unreachable'],
+  ] as const)('maps HTTP %i onto %s', async (status, outcome) => {
+    const send = vi.fn(async () => new Response(null, { status }))
+    await expect(probeTianjianSession(origin, 'token-a', send)).resolves.toBe(outcome)
+  })
+
+  it('maps a transport failure onto unreachable', async () => {
+    const send = vi.fn(async () => { throw new Error('ECONNREFUSED') })
     await expect(probeTianjianSession(origin, 'token-a', send)).resolves.toBe('unreachable')
   })
 

@@ -463,6 +463,13 @@ describe('BrowserAuth · TianJian mode', () => {
     return tianjianSession(secret, { ...identity, exp: Math.floor(Date.now() / 1000) + 3600 })
   }
 
+  /** A correctly signed `tj_session` whose payload bytes are not JSON. */
+  function tianjianRawSession(rawBody: string): string {
+    const body = Buffer.from(rawBody, 'utf8').toString('base64url')
+    const signature = createHmac('sha256', SECRET).update(body).digest('base64url')
+    return `tj_session=${body}.${signature}`
+  }
+
   it('advertises the clean URL without a launch token', () => {
     const auth = createTianjian()
     expect(auth.authenticatedUrl('http://127.0.0.1:3080/ui/')).toBe('http://127.0.0.1:3080/ui/')
@@ -489,11 +496,21 @@ describe('BrowserAuth · TianJian mode', () => {
     expect(auth.isAuthenticated(request('/', authority, { cookie: wrongKey }))).toBe(false)
 
     for (const invalid of [
-      'garbage',
-      'only-payload',
-      'a.b',
+      'theme=dark',
+      'tj_session=garbage',
+      'tj_session=',
+      'tj_session=only-payload',
+      'tj_session=a.b',
       tianjianSession(SECRET, identity),
       tianjianSession(SECRET, { ...identity, exp: 'later' }),
+      // Valid JSON that is not a payload object.
+      tianjianSession(SECRET, null),
+      tianjianSession(SECRET, 42),
+      tianjianSession(SECRET, ['exp', identity]),
+      tianjianSession(SECRET, '"a string"'),
+      // Correctly signed payload that is not JSON at all.
+      tianjianRawSession('not json'),
+      tianjianRawSession('{'),
       `${futureSession()}!`,
     ]) {
       expect(auth.isAuthenticated(request('/', authority, { cookie: invalid }))).toBe(false)

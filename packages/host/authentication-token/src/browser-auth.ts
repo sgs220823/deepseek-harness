@@ -485,7 +485,7 @@ export class BrowserAuth {
    * @returns true only for an unexpired cookie signed by this activation's loaded secret.
    */
   isAuthenticated(request: ConnectionTrustRequest, secure = false): boolean {
-    if (this.tianjianSecret !== undefined) return this.authenticateTianjian(request)
+    if (this.tianjianSecret !== undefined) return this.authenticateTianjian(request, this.tianjianSecret)
     return this.authenticate(request, secure)?.version === COOKIE_PAYLOAD_VERSION
   }
 
@@ -501,9 +501,13 @@ export class BrowserAuth {
     return payload?.version === 2 ? payload.id : undefined
   }
 
-  private authenticateTianjian(request: ConnectionTrustRequest): boolean {
-    const secret = this.tianjianSecret
-    if (secret === undefined) return false
+  /**
+   * Verify a TianJian `tj_session` cookie (only reachable in TianJian mode).
+   * @param request - request headers carrying Cookie.
+   * @param secret - the gateway session secret; the caller passes the mode guard's value.
+   * @returns true only for a correctly signed, unexpired session.
+   */
+  private authenticateTianjian(request: ConnectionTrustRequest, secret: string): boolean {
     const rawCookie = header(request.headers, 'cookie')
     if (rawCookie === undefined) return false
     const value = cookieValue(rawCookie, TIANJIAN_SESSION_COOKIE)
