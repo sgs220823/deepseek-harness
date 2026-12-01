@@ -440,3 +440,89 @@ describe('BrowserAuth', () => {
       .rejects.toThrow('host-authentication-token: cookieMaxAgeDays exceeds the safe timestamp range')
   })
 })
+
+/** Gateway-compatible session value: `base64url(payloadJson).base64url(hmac)`. */
+function tianjianSession(secret: string, payload: unknown): string {
+  const body = typeof payload === 'string'
+    ? Buffer.from(payload, 'utf8').toString('base64url')
+    : Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url')
+  const signature = createHmac('sha256', secret).update(body).digest('base64url')
+  return `tj_session=${body}.${signature}`
+}
+
+describe('BrowserAuth · TianJian mode', () => {
+  const SECRET = '0123456789abcdef0123456789abcdef0123456789abcdef'
+  const authority = '127.0.0.1:3080'
+  const identity = { id: 1, username: 'officer', role: 'user', jti: 'session-1' }
+
+  function createTianjian(): BrowserAuth {
+    return BrowserAuth.createTianjian({}, SECRET)
+  }
+
+  function futureSession(secret = SECRET): string {
+    return tianjianSession(secret, { ...identity, exp: Math.floor(Date.now() / 1000) + 3600 })
+  }
+
+  it('advertises the clean URL without a launch token', () => {
+    const auth = createTianjian()
+    expect(auth.authenticatedUrl('http://127.0.0.1:3080/ui/')).toBe('http://127.0.0.1:3080/ui/')
+  })
+
+  it('serves the index for a validly signed, unexpired platform session', () => {
+    const auth = createTianjian()
+    const cookie = futureSession()
+    expect(auth.authorizeIndex(request('/', authority, { cookie }), response().value)).toBe(true)
+    expect(auth.isAuthenticated(request('/', authority, { cookie }))).toBe(true)
+  })
+
+  it('rejects unsigned, expired, malformed, or tampered sessions with 401', () => {
+    const auth = createTianjian()
+    const state = response()
+    expect(auth.authorizeIndex(request('/', authority), state.value)).toBe(false)
+    expect(state.state.status).toBe(401)
+    expect(state.state.body).toBe('登录已过期，请回到天鉴门户重新进入。\n')
+
+    const expired = tianjianSession(SECRET, { ...identity, exp: Math.floor(Date.now() / 1000) - 1 })
+    expect(auth.isAuthenticated(request('/', authority, { cookie: expired }))).toBe(false)
+
+    const wrongKey = futureSession('feedfacefeedfacefeedfacefeedfacefeedfacefeedface')
+    expect(auth.isAuthenticated(request('/', authority, { cookie: wrongKey }))).toBe(false)
+
+    for (const invalid of [
+      'garbage',
+      'only-payload',
+      'a.b',
+      tianjianSession(SECRET, identity),
+      tianjianSession(SECRET, { ...identity, exp: 'later' }),
+      `${futureSession()}!`,
+    ]) {
+      expect(auth.isAuthenticated(request('/', authority, { cookie: invalid }))).toBe(false)
+    }
+    expect(auth.isAuthenticated(request('/', authority))).toBe(false)
+  })
+
+  it('never exchanges a launch token or issues API cookies', () => {
+    const auth = createTianjian()
+    const tokenVisit = response()
+    expect(auth.authorizeIndex(request('/?token=stale-launch-token', authority), tokenVisit.value)).toBe(false)
+    expect(tokenVisit.state.status).toBe(401)
+    expect(setCookies(tokenVisit.state)).toEqual([])
+
+    const connect = response()
+    const publish = vi.fn(() => 'api-operator' as PeerId)
+    auth.authorizeConnect(request('/connect', authority), connect.value, false, publish)
+    expect(connect.state.status).toBe(401)
+    expect(setCookies(connect.state)).toEqual([])
+    expect(publish).not.toHaveBeenCalled()
+    expect(auth.authenticateApi(request('/', authority))).toBeUndefined()
+  })
+
+  it('keeps official mode unchanged alongside TianJian instances', async () => {
+    const official = await createAuth(new RecordCredentials())
+    const tianjian = createTianjian()
+    expect(tianjian.isAuthenticated(request('/', authority))).toBe(false)
+    const cookie = futureSession()
+    expect(official.isAuthenticated(request('/', authority, { cookie }))).toBe(false)
+    expect(tianjian.isAuthenticated(request('/', authority, { cookie }))).toBe(true)
+  })
+})

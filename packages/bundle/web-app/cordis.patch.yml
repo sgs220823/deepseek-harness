@@ -267,6 +267,11 @@
 
     - id: authentication-token
       name: '@deepseek-ai/dsh-host-authentication-token'
+      config:
+        # TianJian shell (ADR-0011): when the gateway injects its session
+        # secret through this variable, browser authentication validates the
+        # platform tj_session cookie instead of exchanging a launch token.
+        tianjianSessionSecret: !!js process.env.DSH_TIANJIAN_SESSION_SECRET
 
     # Raw Blob and ReadableStream uploads run independently of Connection's
     # RPC and generation service.
