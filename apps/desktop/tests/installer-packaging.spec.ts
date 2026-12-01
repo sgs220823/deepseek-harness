@@ -1,5 +1,6 @@
 import { readInstallerLocales } from '../scripts/installer-locales.mjs'
 import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { readFileSync } from 'node:fs'
 import { Arch, Platform } from 'electron-builder'
 import { AppInfo, Packager } from 'app-builder-lib'
@@ -100,6 +101,36 @@ describe('installer preparation preserves application dependencies', () => {
       DSH_DESKTOP_UNSIGNED: '1',
     }, 'win32', 'x64')
     expect(config.artifactName).toBe('deepseek-harness-${version}-${os}-${arch}-unsigned.${ext}')
+  })
+
+  it('copies the shared tianjian-web plugin pieces when the release setting is present', async () => {
+    const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
+    const root = mkdtempSync(join(tmpdir(), 'tianjian-web-plugin-'))
+    try {
+      mkdirSync(join(root, 'src'))
+      mkdirSync(join(root, 'dist'))
+      writeFileSync(join(root, 'package.json'), '{}')
+      writeFileSync(join(root, 'src', 'host.ts'), '')
+      writeFileSync(join(root, 'dist', 'client.js'), '')
+      const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
+      const config = createElectronBuilderConfig({
+        DSH_DESKTOP_APP_ID: 'com.example.installer',
+        DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
+        DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
+        DSH_DESKTOP_TARGET_PLATFORM: 'win32',
+        DSH_DESKTOP_TARGET_ARCH: 'x64',
+        DSH_DESKTOP_UNSIGNED: '1',
+        DSH_TIANJIAN_WEB_PLUGIN_DIR: root,
+      }, 'win32', 'x64')
+      expect(config.extraResources).toContainEqual({
+        from: root,
+        to: 'tianjian-plugins/tianjian-web',
+        filter: ['package.json', 'src/host.ts', 'dist/client.js'],
+      })
+      expect(config.extraResources.some((resource: { to?: string }) => resource.to?.startsWith('tianjian-plugins/') === true)).toBe(true)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('packages every preload entry point the shell loads', async () => {

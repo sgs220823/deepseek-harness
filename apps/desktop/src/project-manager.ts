@@ -78,12 +78,17 @@ export class DesktopProjectManager {
 
   /**
    * Load application metadata and prepare the external plugin profile without installing packages.
+   * @param seedProfilePatch - optional owner seeding run under the profile lock, after
+   *   migration and before `initProfile` writes its own patch template.
    */
-  async applyRelease(): Promise<void> {
+  async applyRelease(seedProfilePatch?: (profileDir: string) => void): Promise<void> {
     await this.withLock(() => {
       // Validation only: an unreadable or mismatched runtime descriptor stops preparation before the Host starts.
       readDesktopRuntime(this.runtime.dsh)
       migrateProfileSettings(this.paths.profile)
+      // First-creation profile patch seeding belongs to the desktop profile owner;
+      // running it under the lock keeps user edits and the Host's initProfile apart.
+      seedProfilePatch?.(this.paths.profile)
       createPluginProfile(this.paths.profile)
       removeLinkProjections(this.paths.profile)
     })

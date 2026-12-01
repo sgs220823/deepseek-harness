@@ -7,6 +7,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { DEV_TIANJIAN_GATEWAY_ORIGIN, resolveTianjianGatewayOrigin } from '../src/tianjian-gateway.ts'
+import { TIANJIAN_GATEWAY_ORIGIN_CASES } from './fixtures/tianjian-gateway-cases.ts'
 
 describe('resolveTianjianGatewayOrigin', () => {
   it('falls back to the development gateway when unpackaged and unset', () => {
@@ -19,12 +20,8 @@ describe('resolveTianjianGatewayOrigin', () => {
     expect(() => resolveTianjianGatewayOrigin('  ', true)).toThrow('DSH_TIANJIAN_GATEWAY_URL')
   })
 
-  it('normalizes to a bare origin and rejects non-origin values', () => {
-    expect(resolveTianjianGatewayOrigin('http://gateway.internal:8080/', true)).toBe('http://gateway.internal:8080')
-    expect(resolveTianjianGatewayOrigin(' HTTP://Gateway.Internal:8080 ', true)).toBe('http://gateway.internal:8080')
-    expect(() => resolveTianjianGatewayOrigin('ftp://gateway.internal:8080', true)).toThrow(/http\/https/u)
-    expect(() => resolveTianjianGatewayOrigin('http://gateway.internal:8080/login', true)).toThrow(/bare gateway origin/u)
-    expect(() => resolveTianjianGatewayOrigin('http://user:pw@gateway.internal:8080', true)).toThrow(/bare gateway origin/u)
-    expect(() => resolveTianjianGatewayOrigin('not a url', true)).toThrow(/valid URL/u)
+  it.each(TIANJIAN_GATEWAY_ORIGIN_CASES)('matches the shared packaging fixture: $value', ({ value, origin, error }) => {
+    if (origin !== undefined) expect(resolveTianjianGatewayOrigin(value, true)).toBe(origin)
+    else expect(() => resolveTianjianGatewayOrigin(value, true)).toThrow(error)
   })
 })

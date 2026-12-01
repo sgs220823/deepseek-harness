@@ -15,9 +15,9 @@ import { resolveWindowsPackageSettings } from './windows-package-settings.mjs'
 import { resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
 
 const APP_ROOT = fileURLToPath(new URL('..', import.meta.url))
-// TianJian desktop contract (spec #126): the gateway origin is a shared release
-// setting carried into the main-bundle define at build time.
-const SHARED_SETTING = /^(?:DSH_TIANJIAN_GATEWAY_URL|DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|NPM_REGISTRY|MANDATORY_UPDATE_(?:CONFIG|(?:TEST|PROD)_ORIGIN))|DOWNLOAD_TEST_RELEASE_ID|DOWNLOAD_PROD_EO_ZONE_ID|DOWNLOAD_(?:TEST|PROD)_(?:ORIGIN|COS_BUCKET|COS_SECRET_ID|COS_SECRET_KEY))$/u
+// TianJian desktop contract (spec #126): the gateway origin and the shared
+// workbench plugin directory are release settings carried into packaging.
+const SHARED_SETTING = /^(?:DSH_TIANJIAN_(?:GATEWAY_URL|WEB_PLUGIN_DIR)|DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|NPM_REGISTRY|MANDATORY_UPDATE_(?:CONFIG|(?:TEST|PROD)_ORIGIN))|DOWNLOAD_TEST_RELEASE_ID|DOWNLOAD_PROD_EO_ZONE_ID|DOWNLOAD_(?:TEST|PROD)_(?:ORIGIN|COS_BUCKET|COS_SECRET_ID|COS_SECRET_KEY))$/u
 const WINDOWS_SETTING = /^DSH_DESKTOP_WINDOWS_(?:CER_FILE|SIGNTOOL|KEY_CONTAINER|TOKEN_PIN|SIGNATURE_CACHE_DIR|SIGNATURE_CACHE_CONCURRENCY|PACK_CONCURRENCY|COMPRESSION_LEVEL)$/u
 const MACOS_SETTING = /^(?:DSH_DESKTOP_MACOS_(?:SIGNING_IDENTITY|TEAM_ID|SIGNATURE_CACHE_DIR|PACK_CONCURRENCY|ZIP_COMPRESSION_LEVEL|DOWNLOAD_PROXY|NOTARIZATION_PROXY)|APPLE_(?:API_KEY|API_KEY_ID|API_ISSUER|ID|APP_SPECIFIC_PASSWORD|TEAM_ID|KEYCHAIN|KEYCHAIN_PROFILE)|CSC_(?:LINK|KEY_PASSWORD))$/u
 const AMBIENT_RELEASE_SETTING = /^(?:DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|MANDATORY_UPDATE_.*|WINDOWS_.*|MACOS_.*)|APPLE_.*|(?:WIN_)?CSC_.*|DOWNLOAD_(?:TEST|PROD)_.*)$/iu
@@ -73,7 +73,7 @@ export function loadDesktopPackageEnvironment(platform, environment = process.en
     : /^DSH_DESKTOP_MACOS_(?:SIGNATURE_CACHE_DIR|PACK_CONCURRENCY|ZIP_COMPRESSION_LEVEL|DOWNLOAD_PROXY|NOTARIZATION_PROXY)$/u
   const settings = readSettings(path, name => preset === undefined
     ? SHARED_SETTING.test(name) || platformSetting.test(name)
-    : /^(?:DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|NPM_REGISTRY|MANDATORY_UPDATE_(?:CONFIG|(?:TEST|PROD)_ORIGIN))|DOWNLOAD_TEST_(?:ORIGIN|RELEASE_ID))$/u.test(name) || publicPlatformSetting.test(name))
+    : /^(?:DSH_TIANJIAN_(?:GATEWAY_URL|WEB_PLUGIN_DIR)|DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|NPM_REGISTRY|MANDATORY_UPDATE_(?:CONFIG|(?:TEST|PROD)_ORIGIN))|DOWNLOAD_TEST_(?:ORIGIN|RELEASE_ID))$/u.test(name) || publicPlatformSetting.test(name))
   if (preset !== undefined) {
     if (settings.DSH_DESKTOP_AUTO_UPDATE_ENV !== preset) throw new Error('desktop package: preset deployment must match its name')
     if (!options.unsigned && (platform === 'darwin' || !options.prepareOnly)) {
@@ -135,11 +135,39 @@ export function resolveTianjianGatewayUrl(environment) {
   } catch {
     throw new Error(`desktop package: DSH_TIANJIAN_GATEWAY_URL is not a valid URL: ${value}`)
   }
-  if ((url.protocol !== 'http:' && url.protocol !== 'https:')
-    || url.pathname !== '/' || url.search !== '' || url.hash !== '' || url.username !== '' || url.password !== '') {
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error(`desktop package: DSH_TIANJIAN_GATEWAY_URL only supports http/https: ${value}`)
+  }
+  if (url.pathname !== '/' || url.search !== '' || url.hash !== '' || url.username !== '' || url.password !== '') {
     throw new Error(`desktop package: DSH_TIANJIAN_GATEWAY_URL must be a bare gateway origin (protocol + host + port): ${value}`)
   }
   return url.origin
+}
+
+/**
+ * Resolve the packaged shared workbench plugin (spec #126, ticket #132): the build
+ * copies the platform repository's `tianjian-web` package into the application
+ * resources so web and desktop load the same account-menu plugin. Absent means the
+ * build ships without the plugin; when provided the package pieces must be complete.
+ * @param {NodeJS.ProcessEnv} environment Selected release settings.
+ * @returns {string | undefined} Absolute plugin directory, or undefined when unset.
+ */
+export function resolveTianjianWebPluginDir(environment) {
+  const value = environment.DSH_TIANJIAN_WEB_PLUGIN_DIR?.trim()
+  if (value === undefined || value === '') return undefined
+  if (!isAbsolute(value)) throw new Error('desktop package: DSH_TIANJIAN_WEB_PLUGIN_DIR must be an absolute directory')
+  /** @type {readonly string[]} */
+  const required = ['package.json', join('src', 'host.ts'), join('dist', 'client.js')]
+  for (const relativePath of required) {
+    try {
+      if (!statSync(join(value, relativePath)).isFile()) throw new Error('not a file')
+      accessSync(join(value, relativePath), constants.R_OK)
+    }
+    catch {
+      throw new Error(`desktop package: DSH_TIANJIAN_WEB_PLUGIN_DIR is missing ${relativePath} (build the platform web package first)`)
+    }
+  }
+  return value
 }
 
 /**
