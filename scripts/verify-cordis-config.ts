@@ -10,7 +10,7 @@
  * Loader fixtures resolve from their package manifest.
  */
 
-import { globSync, readFileSync } from 'node:fs'
+import { existsSync, globSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { Script } from 'node:vm'
 import ts from 'typescript'
@@ -63,7 +63,7 @@ if (import.meta.main) {
   const files = cordisConfigFiles(root)
 
   for (const file of files) {
-    const document = loadCordisYaml(readFileSync(resolve(root, file), 'utf8'))
+    const document = loadCordisYaml(readFileSync(resolveConfigSource(resolve(root, file)), 'utf8'))
     if (!isUnknownArray(document)) {
       errors.push(`${file}: root must be a Loader entry array`)
       continue
@@ -87,6 +87,29 @@ if (import.meta.main) {
   } else {
     console.log(`verify-cordis-config: ${files.length} config files passed.`)
   }
+}
+
+/**
+ * Resolve the file that holds one config's YAML text.
+ *
+ * A checkout with `core.symlinks=false` (the Windows default) materializes a
+ * git symlink as a plain file whose entire content is the link target, so the
+ * scan would otherwise parse that path string as a Loader document. A
+ * whole-file content with no line break that does not start a YAML comment or
+ * array is taken as a link target relative to the config's directory whenever
+ * that target exists. Every other file is its own source, so Linux/macOS
+ * checkouts (where `readFileSync` follows real symlinks and returns the
+ * target's YAML) are unaffected.
+ * @param file - Absolute path of a discovered config file.
+ * @returns Absolute path of the YAML source to read.
+ */
+export function resolveConfigSource(file: string): string {
+  const source = readFileSync(file, 'utf8')
+  if (source.includes('\n') || source.includes('\r')) return file
+  const target = source.trim()
+  if (target === '' || target.startsWith('#') || target.startsWith('[') || target.startsWith('-')) return file
+  const resolved = resolve(dirname(file), target)
+  return existsSync(resolved) ? resolved : file
 }
 
 /**

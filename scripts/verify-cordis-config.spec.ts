@@ -15,8 +15,46 @@ import {
   metadataExpressionErrors,
   packageTestFixtureDependencyErrors,
   packageTestPluginDependencyErrors,
+  resolveConfigSource,
   resolvesToPackageSource,
 } from './verify-cordis-config.ts'
+
+describe('config source resolution for materialized git symlinks', () => {
+  it('reads through a symlink materialized as a single-line relative target path', () => {
+    const fixture = mkdtempSync(join(tmpdir(), 'dsh-materialized-symlink-'))
+    try {
+      const configDir = join(fixture, 'apps/cli/tests/profiles/acp')
+      const target = join(fixture, 'snapshots/acp/escalation-approved/cordis.yml')
+      mkdirSync(configDir, { recursive: true })
+      mkdirSync(join(fixture, 'snapshots/acp/escalation-approved'), { recursive: true })
+      writeFileSync(target, '- id: example\n')
+      const materialized = join(configDir, 'cordis.yml')
+      writeFileSync(materialized, '../../../../../snapshots/acp/escalation-approved/cordis.yml')
+
+      expect(resolveConfigSource(materialized)).toBe(target)
+    } finally {
+      rmSync(fixture, { recursive: true, force: true })
+    }
+  })
+
+  it.each([
+    ['a multi-line config', '- id: example\n  name: pkg\n'],
+    ['a single-line comment', '# no rows'],
+    ['a single-line array', '[]'],
+    ['a single-line array entry', '- id: example'],
+    ['a target path that does not exist', 'missing/cordis.yml'],
+  ])('keeps %s as its own source', (_label, content) => {
+    const fixture = mkdtempSync(join(tmpdir(), 'dsh-config-source-'))
+    try {
+      const file = join(fixture, 'cordis.yml')
+      writeFileSync(file, content)
+
+      expect(resolveConfigSource(file)).toBe(file)
+    } finally {
+      rmSync(fixture, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('source-plane resolution of configured packages', () => {
   const pkg = join(tmpdir(), 'packages', 'client', 'ui-slots')
