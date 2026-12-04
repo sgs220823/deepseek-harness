@@ -1,7 +1,8 @@
 /**
  * TianJian desktop-profile seeding (spec #126): turn off the official DeepSeek
- * LLM rows and the official account settings surface on the very first profile
- * creation, and insert the shared `tianjian-web` account-menu plugin (ticket #132).
+ * LLM rows and the official account settings/notification surfaces on the very
+ * first profile creation, and insert the shared `tianjian-web` account-menu
+ * plugin (ticket #132).
  *
  * The profile patch is `$DSH_HOME/profiles/desktop/cordis.patch.yml` (the same
  * file the Host's `initProfile` creates; the file name is imported from the Host
@@ -16,11 +17,16 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-/** Rows the desktop profile disables on first creation. */
+/** Rows the desktop profile disables on first creation.
+ * `ui-account-notifications` must be disabled together with `ui-settings-account`:
+ * the notification plugin's client module injects the account-settings client
+ * module, so keeping it enabled leaves it waiting for activation forever and the
+ * Plugins page reports a failed client sync. */
 export const TIANJIAN_DISABLED_PROFILE_ROWS = [
   'llm-deepseek',
   'llm-deepseek-account',
   'ui-settings-account',
+  'ui-account-notifications',
 ] as const
 
 /** Shared workbench plugin id (the same id the TianJian gateway inserts). */

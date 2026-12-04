@@ -32,6 +32,8 @@ const DISABLED_ROWS_PATCH = [
   '  disabled: true',
   '- id: ui-settings-account',
   '  disabled: true',
+  '- id: ui-account-notifications',
+  '  disabled: true',
   '',
 ].join('\n')
 
@@ -48,6 +50,8 @@ const pluginPatch = (url: string): string => [
   '- id: llm-deepseek-account',
   '  disabled: true',
   '- id: ui-settings-account',
+  '  disabled: true',
+  '- id: ui-account-notifications',
   '  disabled: true',
   '# TianJian desktop: workbench account menu (same tianjian-web plugin as Web)',
   '- insert:',
