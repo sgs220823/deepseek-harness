@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "revision": 1,
+  "targetFamilyVersion": "0.2.3-alpha.3-tj.3",
+  "plugins": [
+    {
+      "id": "dshmarket",
+      "package": "dshmarket",
+      "version": "1.86.1",
+      "source": {
+        "type": "npm"
+      },
+      "integrity": "sha512-vKCuH26LlIkSeFHqYXUEJ25vKRyVBTzjVenS4ijZeLZRMkjpfzG78b44yLXAm0Nh58/xvDQbXThthBnvOZpjLA==",
+      "order": 1,
+      "enabled": true,
+      "risk": "插件市场 UI 会检查公网 registry；内网实例需关闭自动检查或改用离线索引，否则首屏探测可能长时间挂起。"
+    },
+    {
+      "id": "dsh-purge-community",
+      "package": "dsh-purge-community",
+      "version": "1.7.26",
+      "source": {
+        "type": "github-release",
+        "repository": "https://github.com/kingcharleslzy-ai/dsh-purge",
+        "tag": "v1.7.26",
+        "asset": "dsh-purge-community-1.7.26.tgz",
+        "url": "https://github.com/kingcharleslzy-ai/dsh-purge/releases/download/v1.7.26/dsh-purge-community-1.7.26.tgz"
+      },
+      "integrity": "sha256-pylI5L7EqEKMxkESu7guJcemAHvgbxctVRUyhK6fAX0=",
+      "order": 2,
+      "enabled": true,
+      "risk": "红队/清理类插件，会修改 DSH 源码并写备份；每 1.2 秒轮询 rewind 路由，首次启用有全屏须知。安全审批结论落地前可用 enabled:false 全局停用。"
+    },
+    {
+      "id": "dsh-context",
+      "package": "dsh-context",
+      "version": "0.90.1",
+      "source": {
+        "type": "npm"
+      },
+      "integrity": "sha512-70eKTFiLJpZz64SoQQ/T1lsjTFNtHv3MLQ93+k7Z6KAFuZBMpkt/o3euyYfx2LXJTcAi9UGs3Ami/F606ZFkXA==",
+      "order": 3,
+      "enabled": true,
+      "risk": "上下文洞察面板；无额外常驻轮询，负载随会话规模增长。"
+    },
+    {
+      "id": "dsh-better-sidebar",
+      "package": "dsh-better-sidebar",
+      "version": "0.33.0",
+      "source": {
+        "type": "npm"
+      },
+      "integrity": "sha512-ZWiFCkFe9dgl9YvzQSACs+N0stvdyx5SmDFeVrVSs7xQnbtEX78Z/55tmBDvcluBzNPiM5SS4hfa7Q8DgQDxsQ==",
+      "order": 4,
+      "enabled": true,
+      "risk": "侧栏增强；安装期会报告 react / @deepseek-ai/cordis 等 peer 告警，peer 由宿主运行时提供，预置后需复验不重复解析。"
+    },
+    {
+      "id": "@liustack/modlens",
+      "package": "@liustack/modlens",
+      "version": "3.27.6",
+      "source": {
+        "type": "npm"
+      },
+      "integrity": "sha512-SlmqBfLblAB6byoMYOF5KpOdsioTrS2iYpkdzmR4IW7mgZjt09nV3UBg5YclL6IVcmNV+40FBLD7ZXWZ9HsTOA==",
+      "order": 5,
+      "enabled": true,
+      "risk": "模型透视面板；随宿主模型目录刷新，无独立外网依赖。"
+    },
+    {
+      "id": "dsh-mnemon",
+      "package": "dsh-mnemon",
+      "version": "0.5.60",
+      "source": {
+        "type": "npm"
+      },
+      "integrity": "sha512-TesvV6PP8eEgAXelX9s9CMV9Ppu9QEnHiRfDjjYzgF/PziquNvwg2DxzFmNeLIQ7SyZsfTjLG5KCJ8mQZbNRTw==",
+      "order": 6,
+      "enabled": true,
+      "risk": "记忆系统含多 provider 探测，单次设置探测可达数秒；按用户数线性放大，provider 配置需按内网能力收敛。"
+    },
+    {
+      "id": "@liustack/modsearch",
+      "package": "@liustack/modsearch",
+      "version": "5.10.17",
+      "source": {
+        "type": "npm"
+      },
+      "integrity": "sha512-kth6FVSFLXsgvNJIZQed38T2EucJrLfqojjnydT4++HMN3gaME6WMjFVkPFBR9C9TOCvQuCZuHXUmYYvVYafCg==",
+      "order": 7,
+      "enabled": true,
+      "risk": "模型搜索 UI；检索范围来自宿主目录，不额外访问公网。"
+    },
+    {
+      "id": "@anionex/dsh-turn-rewind",
+      "package": "@anionex/dsh-turn-rewind",
+      "version": "0.3.15",
+      "source": {
+        "type": "npm"
+      },
+      "integrity": "sha512-yBX4e1sDfMq1FeXUyfJzzl24H/NFmS7rUe8OBos8MCaONy8BDGdOoofGdD0SqJY0KH/+1rGe2Zep6E3JGL3XOg==",
+      "order": 8,
+      "enabled": true,
+      "compatibility": {
+        "runtimeVersions": [
+          "0.2.3-alpha.3-tj.3"
+        ]
+      },
+      "risk": "peer 约束与当前运行时不完全匹配，必须随模板携带精确版本豁免；官方家族 bump 后需重新核对豁免。"
+    },
+    {
+      "id": "dsh-skill-mcp-panel",
+      "package": "dsh-skill-mcp-panel",
+      "version": "2.3.12",
+      "source": {
+        "type": "npm"
+      },
+      "integrity": "sha512-4vo73A8l2QzQfaX3v2hGqNZj3mMBeH82zPU8YmdLj9wOougMO0diNuhQaOoAX2x7Z8cCQPeLxvy3dU9SeFW9ig==",
+      "order": 9,
+      "enabled": true,
+      "risk": "Skill / MCP 面板；MCP 服务连接由用户配置，平台预置不携带任何 MCP 凭据。"
+    }
+  ]
+}

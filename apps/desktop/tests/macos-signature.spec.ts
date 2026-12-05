@@ -1,5 +1,6 @@
 import { SHIPPED_LOCALE_IDS } from '../../../scripts/shipped-locales.ts'
 import { TIANJIAN_WEB_PLUGIN_FIXTURE } from './fixtures/tianjian-web-plugin.ts'
+import { THIRD_PARTY_RELEASE_ENVIRONMENT } from './fixtures/tianjian-third-party-release.ts'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -134,6 +135,7 @@ describe('desktop macOS release signature', () => {
   it('validates Windows signing without requiring macOS identifiers for a Windows target', async () => {
     const { createElectronBuilderConfig } = await import('../electron-builder.config.mjs')
     expect(() => createElectronBuilderConfig({
+      ...THIRD_PARTY_RELEASE_ENVIRONMENT,
       DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE, DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal.test:8080',
       DSH_DESKTOP_APP_ID: RELEASE_ENVIRONMENT.DSH_DESKTOP_APP_ID,
       DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
@@ -145,6 +147,7 @@ describe('desktop macOS release signature', () => {
   it('isolates unsigned Windows artifacts and omits updater metadata without release credentials', async () => {
     const { createElectronBuilderConfig } = await import('../electron-builder.config.mjs')
     const config = createElectronBuilderConfig({
+      ...THIRD_PARTY_RELEASE_ENVIRONMENT,
       DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE, DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal.test:8080',
       DSH_DESKTOP_APP_ID: RELEASE_ENVIRONMENT.DSH_DESKTOP_APP_ID,
       DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',

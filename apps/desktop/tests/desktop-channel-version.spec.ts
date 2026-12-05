@@ -4,6 +4,7 @@ import { desktopCiVersion } from '../scripts/desktop-ci-version.mjs'
 import { desktopBuildVersionPrefix } from '../scripts/desktop-build-version.mjs'
 import { createElectronBuilderConfig } from '../scripts/electron-builder-config.mjs'
 import { TIANJIAN_WEB_PLUGIN_FIXTURE } from './fixtures/tianjian-web-plugin.ts'
+import { THIRD_PARTY_RELEASE_ENVIRONMENT } from './fixtures/tianjian-third-party-release.ts'
 
 it.each(['nightly', 'stable'] as const)('resolves every CI version mode independently of %s', (channel) => {
   const now = new Date('2026-11-03T00:00:00Z')
@@ -27,6 +28,7 @@ it.each(['arm64', 'x64'] as const)('embeds stable in a prerelease macOS %s packa
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
   const version = `${desktopBuildVersionPrefix(manifest.version)}20261103.1`
   const config = createElectronBuilderConfig({
+    ...THIRD_PARTY_RELEASE_ENVIRONMENT,
     DSH_DESKTOP_APP_ID: 'com.example.channel-test',
     DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
     DSH_DESKTOP_UPDATE_CHANNEL: 'stable',
@@ -45,6 +47,7 @@ it('accepts a stable prerelease in an unsigned Windows x64 configuration', () =>
   const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
   const version = `${desktopBuildVersionPrefix(manifest.version)}20261103.1`
   const config = createElectronBuilderConfig({
+    ...THIRD_PARTY_RELEASE_ENVIRONMENT,
     DSH_DESKTOP_APP_ID: 'com.example.channel-test',
     DSH_DESKTOP_AUTO_UPDATE_ENV: 'production',
     DSH_DESKTOP_UPDATE_CHANNEL: 'stable',

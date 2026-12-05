@@ -6,6 +6,7 @@ import { resolveDesktopPaths } from '../src/paths.ts'
 import { DesktopProjectManager } from '../src/project-manager.ts'
 import { readProfilePlugins } from '@deepseek-ai/dsh-app-boot'
 import { runtimeFixture } from './runtime-fixture.ts'
+import { writeThirdPartyProfileTemplate } from './fixtures/third-party-profile-template.ts'
 
 const roots: string[] = []
 function temporaryRoot(): string {
@@ -341,5 +342,40 @@ describe('desktop link-backend projections', () => {
     expect(existsSync(join(profile, '.dsh-module-fallback'))).toBe(false)
     expect(lstatSync(join(profile, 'node_modules', 'bridge'), { throwIfNoEntry: false })).toBeUndefined()
     expect(existsSync(join(target, 'package.json'))).toBe(true)
+  })
+})
+
+describe('desktop third-party plugin template presetting', () => {
+  // The runtime fixture is version 1.0.0, so its templates are built for that family.
+  const fixture = (root: string, options: Parameters<typeof writeThirdPartyProfileTemplate>[1] = {}) =>
+    writeThirdPartyProfileTemplate(join(root, 'third-party-template'), { familyVersion: '1.0.0', ...options }).root
+
+  it('presets the template under the preparation lock and keeps it current', async () => {
+    const { root, manager } = setup()
+    const template = fixture(root)
+    await expect(manager.applyRelease(undefined, { templateDir: template })).resolves.toBeUndefined()
+    expect(plugins(manager)).toEqual([{ name: 'dsh-context', version: '0.90.1', enabled: true }])
+    expect(readFileSync(join(manager.paths.profile, 'cordis.patch.yml'), 'utf8')).toContain('[]')
+    // A second preparation with the same revision leaves owner edits alone.
+    writeFileSync(join(manager.paths.profile, 'cordis.patch.yml'), '- id: owner\n')
+    await expect(manager.applyRelease(undefined, { templateDir: template })).resolves.toBeUndefined()
+    expect(readFileSync(join(manager.paths.profile, 'cordis.patch.yml'), 'utf8')).toBe('- id: owner\n')
+    expect(plugins(manager)).toEqual([{ name: 'dsh-context', version: '0.90.1', enabled: true }])
+  })
+
+  it('upgrades the plugin layer on a template revision change while preserving the profile patch', async () => {
+    const { root, manager } = setup()
+    const first = fixture(root, { revision: 'rev-a' })
+    await manager.applyRelease(() => { writeFileSync(join(manager.paths.profile, 'cordis.patch.yml'), '- insert:\n    - id: owner\n') },
+      { templateDir: first })
+    // The owner patch exists before the template is materialized the second time.
+    const second = writeThirdPartyProfileTemplate(join(root, 'third-party-template-next'), {
+      familyVersion: '1.0.0',
+      revision: 'rev-b',
+      plugins: [{ id: 'dsh-context', package: 'dsh-context', version: '0.95.0' }],
+    }).root
+    await expect(manager.applyRelease(undefined, { templateDir: second })).resolves.toBeUndefined()
+    expect(plugins(manager)).toEqual([{ name: 'dsh-context', version: '0.95.0', enabled: true }])
+    expect(readFileSync(join(manager.paths.profile, 'cordis.patch.yml'), 'utf8')).toBe('- insert:\n    - id: owner\n')
   })
 })

@@ -11,6 +11,8 @@ export interface DesktopTargetBuildPaths {
   readonly dsh: string
   readonly dshPnpm: string
   readonly electron: string
+  /** Third-party plugin profile template directory generated from the platform manifest (#145). */
+  readonly thirdPartyProfile: string
   readonly packedDsh: string
   readonly packedVendor: string
   readonly packedLandlock: string

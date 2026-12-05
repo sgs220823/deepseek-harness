@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { TIANJIAN_WEB_PLUGIN_FIXTURE } from './fixtures/tianjian-web-plugin.ts'
+import { THIRD_PARTY_RELEASE_ENVIRONMENT } from './fixtures/tianjian-third-party-release.ts'
 
 const { verifyDesktopRuntime } = vi.hoisted(() => ({
   verifyDesktopRuntime: vi.fn<(root: string, expected: string) => Promise<void>>(async () => undefined),
@@ -12,6 +13,7 @@ vi.mock('../scripts/windows-asar-unpack.mjs', async importOriginal => ({
 }))
 
 const ENVIRONMENT = {
+  ...THIRD_PARTY_RELEASE_ENVIRONMENT,
   DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE, DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal.test:8080',
   DSH_DESKTOP_APP_ID: 'com.example.installer',
   DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',

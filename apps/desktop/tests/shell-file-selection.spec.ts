@@ -1,6 +1,7 @@
 import type { Stats } from 'node:fs'
 import { globSync, readFileSync } from 'node:fs'
 import { TIANJIAN_WEB_PLUGIN_FIXTURE } from './fixtures/tianjian-web-plugin.ts'
+import { THIRD_PARTY_RELEASE_ENVIRONMENT } from './fixtures/tianjian-third-party-release.ts'
 import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -66,6 +67,7 @@ it.each([
   }
   await writeFile(join(appDir, 'package.json'), JSON.stringify(manifest))
   const desktopConfig = createElectronBuilderConfig({
+    ...THIRD_PARTY_RELEASE_ENVIRONMENT,
     DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE, DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal.test:8080',
     DSH_DESKTOP_APP_ID: 'com.example.shell-files',
     DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
@@ -128,6 +130,7 @@ it.each([
   expect(names).toEqual(['shared-texture-hop', 'shared-texture-ingress', 'frame-forwarding'])
   const paths = [...names.map(name => `lib/native/${platform}-${arch}/${name}.node`), `lib/native/${platform}-${arch}/frame-forwarding.json`]
   const desktopConfig = createElectronBuilderConfig({
+    ...THIRD_PARTY_RELEASE_ENVIRONMENT,
     DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE, DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal.test:8080',
     DSH_DESKTOP_APP_ID: 'com.example.texture-files', DSH_DESKTOP_UNSIGNED: '1',
     DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
@@ -190,6 +193,7 @@ it.each([
     return `dsh/node_modules/${manifest.name}/lib/assets/asset-0123456789ab.png`
   })
   const desktopConfig = createElectronBuilderConfig({
+    ...THIRD_PARTY_RELEASE_ENVIRONMENT,
     DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE, DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal.test:8080',
     DSH_DESKTOP_APP_ID: 'com.example.client-assets', DSH_DESKTOP_UNSIGNED: '1',
     DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',

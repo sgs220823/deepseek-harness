@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import { TIANJIAN_WEB_PLUGIN_FIXTURE } from './fixtures/tianjian-web-plugin.ts'
+import { THIRD_PARTY_RELEASE_ENVIRONMENT } from './fixtures/tianjian-third-party-release.ts'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -57,6 +58,7 @@ describe('Windows update publisher', () => {
     vi.stubEnv('DSH_DESKTOP_UNSIGNED', '1')
     vi.stubEnv('DSH_TIANJIAN_WEB_PLUGIN_DIR', TIANJIAN_WEB_PLUGIN_FIXTURE)
     vi.stubEnv('DSH_TIANJIAN_GATEWAY_URL', 'http://gateway.internal.test:8080')
+    for (const [name, value] of Object.entries(THIRD_PARTY_RELEASE_ENVIRONMENT)) vi.stubEnv(name, value)
   })
   afterAll(() => vi.unstubAllEnvs())
 
@@ -82,6 +84,7 @@ describe('Windows update publisher', () => {
     const { createElectronBuilderConfig } = await import('../electron-builder.config.mjs')
     await withCertificate({ CN: 'Publisher', O: 'Company', C: 'CN' }, async (file, signTool) => {
       const config = createElectronBuilderConfig({
+        ...THIRD_PARTY_RELEASE_ENVIRONMENT,
         DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE, DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal.test:8080',
         DSH_DESKTOP_APP_ID: 'com.example.publisher-test',
         DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',

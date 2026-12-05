@@ -10,7 +10,8 @@ import {
 } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { desktopArtifactOutput, desktopTargetBuildPaths } from './desktop-build-paths.mjs'
 import { packageMacOSArtifacts, type DesktopPrepackagedArtifact } from './package-macos.ts'
-import { loadDesktopPackageEnvironment, localMacOSPackageEnvironment, resolveTianjianGatewayUrl, resolveTianjianWebPluginDir, validateDesktopPackageEnvironment } from './desktop-package-environment.mjs'
+import { loadDesktopPackageEnvironment, localMacOSPackageEnvironment, resolveTianjianGatewayUrl, resolveTianjianThirdPartyPluginsLock, resolveTianjianWebPluginDir, validateDesktopPackageEnvironment } from './desktop-package-environment.mjs'
+import { loadThirdPartyPluginsLock, verifyThirdPartyProfileTemplate } from './third-party-profile-template.ts'
 import { createPackagingRun, recordPackagingEvent } from './packaging-run.mjs'
 import { withWindowsSigningStage } from './windows-signing-stage.mjs'
 import { prepareWindowsSignatureCacheDirectory, resolveWindowsSignatureCacheDirectory } from './windows-signature-cache-directory.mjs'
@@ -132,6 +133,34 @@ function packageVersion(path: string, label: string): string {
     throw new Error(`desktop package: ${label} has no version`)
   }
   return manifest.version
+}
+
+/**
+ * Validate the platform plugin manifest (and an explicitly prebuilt template)
+ * before a Windows package build (#145). This is the offline `--check` face;
+ * the template itself is generated later by `prepare:third-party-profile`.
+ * @param target - Selected release target.
+ * @param environment - Release settings.
+ * @param productVersion - Product version the template family must match.
+ */
+function validateThirdPartyProfileReleaseInputs(
+  target: DesktopPackageTarget,
+  environment: NodeJS.ProcessEnv,
+  productVersion: string,
+): void {
+  if (target.platform !== 'win32') return
+  const manifestPath = resolveTianjianThirdPartyPluginsLock(environment, 'win32')!
+  const lock = loadThirdPartyPluginsLock({ manifestPath })
+  if (lock.targetFamilyVersion !== productVersion) {
+    throw new Error(`desktop package: third-party manifest targetFamilyVersion=${lock.targetFamilyVersion} does not match product version ${productVersion}; re-check the compatibility exemptions before bumping`)
+  }
+  const provided = environment.DSH_TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_DIR?.trim()
+  if (provided !== undefined && provided !== '') {
+    const verified = verifyThirdPartyProfileTemplate({ templateDir: provided, manifestPath, familyVersion: productVersion })
+    if (!verified.ok) {
+      throw new Error(`desktop package: prebuilt third-party profile template failed verification: ${verified.failures.join('; ')}`)
+    }
+  }
 }
 
 function writeReleaseRecord(
@@ -361,6 +390,9 @@ async function main(): Promise<void> {
     // a missing plugin directory must stop the build instead of shipping a
     // workspace without the account menu.
     resolveTianjianWebPluginDir(environment)
+    // The Windows installer carries the platform third-party plugin set (#145):
+    // validate the manifest (and a prebuilt template when configured) offline.
+    validateThirdPartyProfileReleaseInputs(target, environment, productVersion)
     await requireDesktopToolchain(target.platform, environment)
     process.stdout.write(`desktop package: ${target.name} would publish ${buildVersion}; local configuration and toolchain valid, signing and notarization were not attempted\n`)
     return
@@ -385,6 +417,7 @@ async function main(): Promise<void> {
       validateDesktopPackageEnvironment(environment, target, invocation)
       resolveTianjianGatewayUrl(environment)
       resolveTianjianWebPluginDir(environment)
+      validateThirdPartyProfileReleaseInputs(target, environment, productVersion)
     }, secrets)
     await packagingStep(run.directory, 'toolchain', () => requireDesktopToolchain(target.platform, environment), secrets)
     if (target.platform === 'darwin') {
@@ -535,6 +568,10 @@ export async function packageTarget(
   await execute(['run', 'prepare:dsh', ...(signPrimaryRuntime ? ['--defer-runtime-smoke'] : [])], downloadEnv)
   if (signPrimaryRuntime) await execute(['run', 'sign:primary-runtime', '--dsh'], electronBuilderEnv)
   if (invocation.prepareOnly) return
+  // The Windows package ships the platform third-party plugin profile template
+  // (#145): generate it from the manifest now, before electron-builder copies it
+  // into resources. A prebuilt template directory skips generation (verified above).
+  if (target.platform === 'win32') await execute(['run', 'prepare:third-party-profile'], targetEnv)
   const buildMacArtifact = (artifact: DesktopPrepackagedArtifact) => execute(
     desktopElectronBuilderArguments(target, false, artifact), artifact.format === 'zip'
       ? { ...electronBuilderEnv, ELECTRON_BUILDER_COMPRESSION_LEVEL: String(mac?.zipCompressionLevel) }

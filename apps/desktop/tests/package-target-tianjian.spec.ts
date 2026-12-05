@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, it, vi } from 'vitest'
+import { TIANJIAN_THIRD_PARTY_MANIFEST_FIXTURE, TIANJIAN_THIRD_PARTY_PROFILE_FIXTURE } from './fixtures/tianjian-third-party-release.ts'
 
 const state = vi.hoisted(() => ({ environment: {} as NodeJS.ProcessEnv, root: '', directory: '' }))
 vi.mock('../scripts/desktop-package-environment.mjs', async (importOriginal) => {
@@ -40,6 +41,22 @@ interface Scenario {
 const SCENARIOS: readonly Scenario[] = [
   { environment: {}, check: true, error: /DSH_TIANJIAN_GATEWAY_URL is required/u },
   { environment: { DSH_TIANJIAN_GATEWAY_URL: 'not a url' }, check: true, error: /not a valid URL/u },
+  {
+    // Ticket #145: a Windows package must name the platform plugin manifest that
+    // generates the shipped template — the check fails before any build starts.
+    environment: { DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal:8080' },
+    check: true, error: /DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK is required/u,
+  },
+  {
+    // A prebuilt template is verified against the manifest before packaging; the
+    // static packaging fixture does not come from the platform manifest.
+    environment: {
+      DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal:8080',
+      DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK: TIANJIAN_THIRD_PARTY_MANIFEST_FIXTURE,
+      DSH_TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_DIR: TIANJIAN_THIRD_PARTY_PROFILE_FIXTURE,
+    },
+    check: true, error: /prebuilt third-party profile template failed verification/u,
+  },
   { environment: {}, check: false, error: /DSH_TIANJIAN_GATEWAY_URL is required/u },
   {
     environment: { DSH_TIANJIAN_GATEWAY_URL: 'http://user:secret@gateway.internal:8080' },

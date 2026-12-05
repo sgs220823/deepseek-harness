@@ -4,6 +4,9 @@ apps/desktop/.env.windows
 apps/desktop/.env.macos
 apps/desktop/*.p12
 node_modules/
+# Third-party profile template fixture (#145): packaging validates the shipped
+# layout, which includes an installed plugin tree.
+!apps/desktop/tests/fixtures/third-party-profile-template/node_modules/
 lib/
 *.tsbuildinfo
 pnpm-debug.log

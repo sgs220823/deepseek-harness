@@ -1,6 +1,6 @@
 /** Select local test defaults or platform release settings without changing the caller's environment. */
 
-import { accessSync, constants, statSync } from 'node:fs'
+import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readDesktopPackageSettings as readSettings } from './desktop-file-settings.mjs'
@@ -17,7 +17,9 @@ import { resolveDesktopTargetBuildPaths } from './desktop-build-paths.mjs'
 const APP_ROOT = fileURLToPath(new URL('..', import.meta.url))
 // TianJian desktop contract (spec #126): the gateway origin and the shared
 // workbench plugin directory are release settings carried into packaging.
-const SHARED_SETTING = /^(?:DSH_TIANJIAN_(?:GATEWAY_URL|WEB_PLUGIN_DIR)|DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|NPM_REGISTRY|MANDATORY_UPDATE_(?:CONFIG|(?:TEST|PROD)_ORIGIN))|DOWNLOAD_TEST_RELEASE_ID|DOWNLOAD_PROD_EO_ZONE_ID|DOWNLOAD_(?:TEST|PROD)_(?:ORIGIN|COS_BUCKET|COS_SECRET_ID|COS_SECRET_KEY))$/u
+// Ticket #145 adds the platform plugin manifest (third-party profile template
+// source) and an optional prebuilt template directory.
+const SHARED_SETTING = /^(?:DSH_TIANJIAN_(?:GATEWAY_URL|WEB_PLUGIN_DIR|THIRD_PARTY_PLUGINS_LOCK|THIRD_PARTY_PROFILE_TEMPLATE_DIR)|DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|NPM_REGISTRY|MANDATORY_UPDATE_(?:CONFIG|(?:TEST|PROD)_ORIGIN))|DOWNLOAD_TEST_RELEASE_ID|DOWNLOAD_PROD_EO_ZONE_ID|DOWNLOAD_(?:TEST|PROD)_(?:ORIGIN|COS_BUCKET|COS_SECRET_ID|COS_SECRET_KEY))$/u
 const WINDOWS_SETTING = /^DSH_DESKTOP_WINDOWS_(?:CER_FILE|SIGNTOOL|KEY_CONTAINER|TOKEN_PIN|SIGNATURE_CACHE_DIR|SIGNATURE_CACHE_CONCURRENCY|PACK_CONCURRENCY|COMPRESSION_LEVEL)$/u
 const MACOS_SETTING = /^(?:DSH_DESKTOP_MACOS_(?:SIGNING_IDENTITY|TEAM_ID|SIGNATURE_CACHE_DIR|PACK_CONCURRENCY|ZIP_COMPRESSION_LEVEL|DOWNLOAD_PROXY|NOTARIZATION_PROXY)|APPLE_(?:API_KEY|API_KEY_ID|API_ISSUER|ID|APP_SPECIFIC_PASSWORD|TEAM_ID|KEYCHAIN|KEYCHAIN_PROFILE)|CSC_(?:LINK|KEY_PASSWORD))$/u
 const AMBIENT_RELEASE_SETTING = /^(?:DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|MANDATORY_UPDATE_.*|WINDOWS_.*|MACOS_.*)|APPLE_.*|(?:WIN_)?CSC_.*|DOWNLOAD_(?:TEST|PROD)_.*)$/iu
@@ -32,6 +34,21 @@ export const TIANJIAN_WEB_PLUGIN_PIECES = ['package.json', 'src/host.ts', 'dist/
 // Destination inside the application resources. `apps/desktop/src/tianjian-profile.ts`
 // resolves the same path at runtime; keep the two constants in lockstep.
 export const TIANJIAN_WEB_PLUGIN_RESOURCE_DIR = 'tianjian-plugins/tianjian-web'
+
+// Third-party plugin profile template (#145): generated from the platform
+// manifest during packaging and shipped in resources. `apps/desktop/src/
+// tianjian-third-party-profile.ts` resolves the same directory at runtime.
+export const TIANJIAN_THIRD_PARTY_PROFILE_RESOURCE_DIR = 'third-party-profile-template'
+/** Optional prebuilt template directory (skips generation, still verified). */
+export const TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV = 'DSH_TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_DIR'
+/** Files the runtime materializes; the packaging copy must be complete. */
+export const TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_PIECES = [
+  'template-meta.json',
+  'package.json',
+  'pnpm-lock.yaml',
+  'compatibility.json',
+  'node_modules',
+]
 
 /**
  * Select local macOS test defaults without reading dotenv files or inheriting release settings.
@@ -84,7 +101,7 @@ export function loadDesktopPackageEnvironment(platform, environment = process.en
     : /^DSH_DESKTOP_MACOS_(?:SIGNATURE_CACHE_DIR|PACK_CONCURRENCY|ZIP_COMPRESSION_LEVEL|DOWNLOAD_PROXY|NOTARIZATION_PROXY)$/u
   const settings = readSettings(path, name => preset === undefined
     ? SHARED_SETTING.test(name) || platformSetting.test(name)
-    : /^(?:DSH_TIANJIAN_(?:GATEWAY_URL|WEB_PLUGIN_DIR)|DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|NPM_REGISTRY|MANDATORY_UPDATE_(?:CONFIG|(?:TEST|PROD)_ORIGIN))|DOWNLOAD_TEST_(?:ORIGIN|RELEASE_ID))$/u.test(name) || publicPlatformSetting.test(name))
+    : /^(?:DSH_TIANJIAN_(?:GATEWAY_URL|WEB_PLUGIN_DIR|THIRD_PARTY_PLUGINS_LOCK|THIRD_PARTY_PROFILE_TEMPLATE_DIR)|DSH_DESKTOP_(?:APP_ID|AUTO_UPDATE_ENV|NPM_REGISTRY|MANDATORY_UPDATE_(?:CONFIG|(?:TEST|PROD)_ORIGIN))|DOWNLOAD_TEST_(?:ORIGIN|RELEASE_ID))$/u.test(name) || publicPlatformSetting.test(name))
   if (preset !== undefined) {
     if (settings.DSH_DESKTOP_AUTO_UPDATE_ENV !== preset) throw new Error('desktop package: preset deployment must match its name')
     if (!options.unsigned && (platform === 'darwin' || !options.prepareOnly)) {
@@ -181,6 +198,85 @@ export function resolveTianjianWebPluginDir(environment) {
     }
   }
   return value
+}
+
+/**
+ * Require the platform plugin manifest on Windows package builds (ticket #145):
+ * the third-party profile template is generated from this file at build time,
+ * so a missing manifest would ship an installer without the platform plugin set.
+ * Other platforms have no template generation yet and may leave it unset.
+ * @param {NodeJS.ProcessEnv} environment Selected release settings.
+ * @param {NodeJS.Platform} [platform] Target platform (default: Windows requirements).
+ * @returns {string | undefined} Absolute manifest path, or undefined when optional and unset.
+ * @throws {Error} unset on Windows, relative, or unreadable.
+ */
+export function resolveTianjianThirdPartyPluginsLock(environment, platform = 'win32') {
+  const value = environment.DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK?.trim()
+  if (value === undefined || value === '') {
+    if (platform !== 'win32') return undefined
+    throw new Error('desktop package: DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK is required (point it at the platform deploy/third-party-plugins.lock.json)')
+  }
+  if (!isAbsolute(value)) throw new Error('desktop package: DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK must be an absolute file')
+  try {
+    if (!statSync(value).isFile()) throw new Error('not a file')
+    accessSync(value, constants.R_OK)
+  } catch {
+    throw new Error('desktop package: DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK must identify a readable local file')
+  }
+  return value
+}
+
+/** Validate the shipped template pieces and metadata without reading node_modules contents. */
+function validateThirdPartyProfileTemplate(directory) {
+  const missing = TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_PIECES.filter(piece => !existsSync(join(directory, piece)))
+  if (missing.length > 0) {
+    throw new Error(`desktop package: third-party profile template is missing ${missing.join(', ')} (${directory}); `
+      + `run 'prepare:third-party-profile' or point ${TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV} at a built template`)
+  }
+  let meta
+  try {
+    meta = JSON.parse(readFileSync(join(directory, 'template-meta.json'), 'utf8'))
+  } catch {
+    throw new Error(`desktop package: third-party profile template template-meta.json is not valid JSON (${directory})`)
+  }
+  if (meta === null || typeof meta !== 'object' || meta.schemaVersion !== 1
+    || typeof meta.revision !== 'string' || meta.revision === ''
+    || typeof meta.familyVersion !== 'string' || meta.familyVersion === ''
+    || !Array.isArray(meta.bundleOrder) || meta.bundleOrder.length === 0) {
+    throw new Error(`desktop package: third-party profile template template-meta.json is not the built shape (${directory})`)
+  }
+  if (!Array.isArray(meta.plugins) || meta.plugins.length === 0) {
+    throw new Error(`desktop package: third-party profile template must carry at least one plugin (${directory})`)
+  }
+  return directory
+}
+
+/**
+ * Resolve the third-party profile template a Windows package ships (ticket #145).
+ *
+ * Windows packaging requires a complete template: either the directory the
+ * `prepare:third-party-profile` step generated (`defaultDirectory`), or an
+ * explicit prebuilt directory from `DSH_TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_DIR`.
+ * Other platforms only ship an explicitly provided template.
+ * @param {NodeJS.ProcessEnv} environment Selected release settings.
+ * @param {NodeJS.Platform} platform Target platform.
+ * @param {string} defaultDirectory Generated template directory for this target.
+ * @returns {string | undefined} Absolute template directory, or undefined when this platform ships none.
+ * @throws {Error} relative override, missing pieces, or metadata that is not the built shape.
+ */
+export function resolveTianjianThirdPartyProfileTemplateDir(environment, platform, defaultDirectory) {
+  const override = environment[TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV]?.trim()
+  if (override === undefined || override === '') {
+    if (platform !== 'win32') return undefined
+    if (typeof defaultDirectory !== 'string' || defaultDirectory === '') {
+      throw new Error('desktop package: the third-party profile template directory could not be resolved')
+    }
+    return validateThirdPartyProfileTemplate(defaultDirectory)
+  }
+  if (!isAbsolute(override)) {
+    throw new Error(`desktop package: ${TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV} must be an absolute directory`)
+  }
+  return validateThirdPartyProfileTemplate(override)
 }
 
 /**

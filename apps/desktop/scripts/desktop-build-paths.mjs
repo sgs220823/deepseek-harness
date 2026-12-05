@@ -59,6 +59,9 @@ export function desktopTargetBuildPaths(target, environment = process.env) {
     dsh: join(root, 'dsh'),
     dshPnpm: join(root, 'dsh-pnpm'),
     electron: join(root, 'electron'),
+    // Third-party plugin profile template generated from the platform manifest
+    // during packaging (#145); electron-builder copies `<dir>/template` into resources.
+    thirdPartyProfile: join(root, 'third-party-profile'),
     packedDsh: join(packed, 'dsh'),
     packedVendor: join(packed, 'vendor'),
     packedLandlock: join(packed, 'landlock'),

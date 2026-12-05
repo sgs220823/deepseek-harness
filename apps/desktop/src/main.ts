@@ -58,6 +58,7 @@ import {
 } from './tianjian-login-window.ts'
 import { TianjianSessionController, probeTianjianSession } from './tianjian-session.ts'
 import { resolveTianjianWebPluginEntry, seedTianjianProfilePatch } from './tianjian-profile.ts'
+import { resolveTianjianThirdPartyProfileTemplateDir } from './tianjian-third-party-profile.ts'
 import type { TianjianAccountInfo } from './tianjian-account.ts'
 import {
   clearCachedTianjianAccount,
@@ -402,6 +403,13 @@ async function main(): Promise<void> {
   // account-menu plugin; the seed runs under the project manager's profile lock.
   const tianjianWebPluginEntry = resolveTianjianWebPluginEntry(
     app.isPackaged, process.resourcesPath, process.env.DSH_TIANJIAN_WEB_PLUGIN_DIR,
+  )
+  // TianJian desktop third-party plugins (#145): the Windows installer carries a
+  // profile template generated from the platform plugin manifest at build time.
+  // Packaged Windows builds fail without it; development can point at a generated
+  // template with DSH_TIANJIAN_THIRD_PARTY_PROFILE_DIR and otherwise runs plain.
+  const tianjianThirdPartyProfileDir = resolveTianjianThirdPartyProfileTemplateDir(
+    app.isPackaged, process.resourcesPath, process.env.DSH_TIANJIAN_THIRD_PARTY_PROFILE_DIR,
   )
   // Dock and Finder launches inherit only launchd's environment; every Host shares one login-shell read.
   const loginShellRead = new AbortController()
@@ -782,7 +790,10 @@ async function main(): Promise<void> {
       await navigateMain(applicationUrl)
       await backend.start(async () => {
         await Promise.all([
-          manager.applyRelease(() => { seedTianjianProfilePatch(paths.profile, tianjianWebPluginEntry) }),
+          manager.applyRelease(
+            () => { seedTianjianProfilePatch(paths.profile, tianjianWebPluginEntry) },
+            tianjianThirdPartyProfileDir === undefined ? undefined : { templateDir: tianjianThirdPartyProfileDir },
+          ),
           prepareHostEnvironment(),
         ])
       })
