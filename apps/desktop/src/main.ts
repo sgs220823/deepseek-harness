@@ -792,7 +792,9 @@ async function main(): Promise<void> {
         await Promise.all([
           manager.applyRelease(
             () => { seedTianjianProfilePatch(paths.profile, tianjianWebPluginEntry) },
-            tianjianThirdPartyProfileDir === undefined ? undefined : { templateDir: tianjianThirdPartyProfileDir },
+            tianjianThirdPartyProfileDir === undefined
+              ? undefined
+              : { templateDir: tianjianThirdPartyProfileDir, log: (message: string) => { console.warn(message) } },
           ),
           prepareHostEnvironment(),
         ])

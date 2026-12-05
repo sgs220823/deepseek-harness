@@ -41,6 +41,14 @@ export const TIANJIAN_THIRD_PARTY_PROFILE_RESOURCE_DIR = 'third-party-profile-te
 /** Development override pointing at a template built by `prepare:third-party-profile`. */
 export const TIANJIAN_THIRD_PARTY_PROFILE_DIR_ENV = 'DSH_TIANJIAN_THIRD_PARTY_PROFILE_DIR'
 
+/**
+ * Platforms whose packaged application carries the generated profile template.
+ * The Windows installer is the only current delivery path; macOS packages ship
+ * none. The packaging side mirrors this list in
+ * `TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS` and a contract test pins the two.
+ */
+export const TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS: readonly NodeJS.Platform[] = ['win32']
+
 /** Template metadata file (written by the build script; read by runtime + packaging). */
 export const PROFILE_TEMPLATE_META_FILENAME = 'template-meta.json'
 
@@ -119,18 +127,20 @@ export interface ApplyThirdPartyProfileOptions {
   readonly templateDir: string
   /** DSH family version of the running application (`readDesktopRuntime().release.version`). */
   readonly runtimeVersion: string
-  /** Diagnostic sink (default: silent). */
+  /** Diagnostic sink (default: silent); the desktop shell wires it to its log. */
   readonly log?: (message: string) => void
 }
 
-export interface ApplyThirdPartyProfileOutcome {
-  readonly status: 'installed' | 'current'
-  readonly revision: string
-  /** Revision found in the profile before this call, when it had a stamp. */
-  readonly previousRevision?: string
-}
-
 type JsonRecord = Record<string, unknown>
+
+/** Revision identity shared by `template-meta.json` and the profile stamp. */
+interface TemplateIdentity {
+  readonly revision: string
+  readonly familyVersion: string
+  readonly manifestRevision: number
+  readonly manifestHash: string
+  readonly lockfileHash: string
+}
 
 function isRecord(value: unknown): value is JsonRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -169,6 +179,22 @@ function readJson(path: string, label: string): unknown {
   }
 }
 
+/** Validate the revision identity both the template metadata and the stamp carry. */
+function readTemplateIdentity(raw: JsonRecord, where: string): TemplateIdentity {
+  const revision = requireString(raw.revision, `${where}.revision`)
+  const familyVersion = requireExactVersion(raw.familyVersion, `${where}.familyVersion`)
+  const manifestRevision = raw.manifestRevision
+  if (typeof manifestRevision !== 'number' || !Number.isSafeInteger(manifestRevision) || manifestRevision < 1) {
+    throw new Error(`desktop tianjian: ${where}.manifestRevision must be a positive integer`)
+  }
+  const manifestHash = requireString(raw.manifestHash, `${where}.manifestHash`)
+  const lockfileHash = requireString(raw.lockfileHash, `${where}.lockfileHash`)
+  for (const [name, hash] of [['manifestHash', manifestHash], ['lockfileHash', lockfileHash]] as const) {
+    if (!SHA256_HEX.test(hash)) throw new Error(`desktop tianjian: ${where}.${name} must be a SHA-256 hex digest`)
+  }
+  return { revision, familyVersion, manifestRevision, manifestHash, lockfileHash }
+}
+
 /** Whether a template piece exists (directories for `node_modules`). */
 function templatePieceExists(templateDir: string, piece: string): boolean {
   if (piece !== PROFILE_TEMPLATE_NODE_MODULES) return existsSync(join(templateDir, piece))
@@ -202,17 +228,7 @@ export function readProfileTemplateMeta(templateDir: string): ProfileTemplateMet
   if (raw.schemaVersion !== 1) {
     throw new Error(`desktop tianjian: ${PROFILE_TEMPLATE_META_FILENAME} schemaVersion must be 1 (${path})`)
   }
-  const revision = requireString(raw.revision, `${PROFILE_TEMPLATE_META_FILENAME}.revision`)
-  const familyVersion = requireExactVersion(raw.familyVersion, `${PROFILE_TEMPLATE_META_FILENAME}.familyVersion`)
-  const manifestRevision = raw.manifestRevision
-  if (typeof manifestRevision !== 'number' || !Number.isSafeInteger(manifestRevision) || manifestRevision < 1) {
-    throw new Error(`desktop tianjian: ${PROFILE_TEMPLATE_META_FILENAME}.manifestRevision must be a positive integer`)
-  }
-  const manifestHash = requireString(raw.manifestHash, `${PROFILE_TEMPLATE_META_FILENAME}.manifestHash`)
-  const lockfileHash = requireString(raw.lockfileHash, `${PROFILE_TEMPLATE_META_FILENAME}.lockfileHash`)
-  for (const [name, hash] of [['manifestHash', manifestHash], ['lockfileHash', lockfileHash]] as const) {
-    if (!SHA256_HEX.test(hash)) throw new Error(`desktop tianjian: ${PROFILE_TEMPLATE_META_FILENAME}.${name} must be a SHA-256 hex digest`)
-  }
+  const identity = readTemplateIdentity(raw, PROFILE_TEMPLATE_META_FILENAME)
   if (!Array.isArray(raw.bundleOrder) || raw.bundleOrder.length === 0) {
     throw new Error(`desktop tianjian: ${PROFILE_TEMPLATE_META_FILENAME}.bundleOrder must be a non-empty array`)
   }
@@ -245,7 +261,7 @@ export function readProfileTemplateMeta(templateDir: string): ProfileTemplateMet
     }
   }
   plugins.sort((left, right) => left.order - right.order)
-  return { schemaVersion: 1, revision, familyVersion, manifestRevision, manifestHash, lockfileHash, bundleOrder, plugins }
+  return { schemaVersion: 1, ...identity, bundleOrder, plugins }
 }
 
 /** Read the profile's version stamp; a broken stamp only means "re-materialize". */
@@ -253,9 +269,11 @@ function readStamp(profileDir: string, log?: (message: string) => void): ThirdPa
   const path = join(profileDir, THIRD_PARTY_PROFILE_STAMP_FILENAME)
   if (!existsSync(path)) return undefined
   try {
-    const raw = JSON.parse(readFileSync(path, 'utf8')) as unknown
-    if (!isRecord(raw) || raw.schemaVersion !== 1 || typeof raw.revision !== 'string') throw new Error('invalid stamp')
-    return raw as unknown as ThirdPartyProfileStamp
+    const raw = readJson(path, THIRD_PARTY_PROFILE_STAMP_FILENAME)
+    if (!isRecord(raw) || raw.schemaVersion !== 1) {
+      throw new Error(`${THIRD_PARTY_PROFILE_STAMP_FILENAME} schemaVersion must be 1`)
+    }
+    return { schemaVersion: 1, ...readTemplateIdentity(raw, THIRD_PARTY_PROFILE_STAMP_FILENAME) }
   } catch (error) {
     log?.(`desktop tianjian: ${THIRD_PARTY_PROFILE_STAMP_FILENAME} is unreadable (${messageOf(error)}); re-presetting the plugin layer`)
     return undefined
@@ -356,6 +374,17 @@ const LAYER_ENTRIES = [
   THIRD_PARTY_PROFILE_STAMP_FILENAME,
 ] as const
 
+/** Move entries back after a failed swap, collecting every restore failure. */
+function restoreMovedEntries(entries: readonly string[], fromDir: string, toDir: string, failures: string[]): void {
+  for (const entry of entries) {
+    try {
+      renameSync(join(fromDir, entry), join(toDir, entry))
+    } catch (error) {
+      failures.push(`${entry}: ${messageOf(error)}`)
+    }
+  }
+}
+
 /**
  * Atomically swap the staged layer in, keeping the previous layer as backup.
  * `stamp` joins the same transaction and is moved in last.
@@ -367,11 +396,18 @@ function commitStagedLayer(profileDir: string, stagingDir: string, stamp: ThirdP
   mkdirSync(previousDir, { recursive: true })
   writeFileSync(join(stagingDir, THIRD_PARTY_PROFILE_STAMP_FILENAME), `${JSON.stringify(stamp, undefined, 2)}\n`, { mode: 0o600 })
   const movedOut: string[] = []
-  for (const entry of LAYER_ENTRIES) {
-    const source = join(profileDir, entry)
-    if (!existsSync(source)) continue
-    renameSync(source, join(previousDir, entry))
-    movedOut.push(entry)
+  try {
+    for (const entry of LAYER_ENTRIES) {
+      const source = join(profileDir, entry)
+      if (!existsSync(source)) continue
+      renameSync(source, join(previousDir, entry))
+      movedOut.push(entry)
+    }
+  } catch (error) {
+    const failures: string[] = []
+    restoreMovedEntries(movedOut, previousDir, profileDir, failures)
+    throw new Error(`desktop tianjian: third-party profile swap failed while moving the current layer aside (${messageOf(error)})`
+      + (failures.length === 0 ? '; the current layer was restored' : `; restore failures: ${failures.join('; ')}`))
   }
   const movedIn: string[] = []
   try {
@@ -388,13 +424,7 @@ function commitStagedLayer(profileDir: string, stagingDir: string, stamp: ThirdP
         failures.push(`${entry}: ${messageOf(restoreError)}`)
       }
     }
-    for (const entry of movedOut) {
-      try {
-        renameSync(join(previousDir, entry), join(profileDir, entry))
-      } catch (restoreError) {
-        failures.push(`${entry}: ${messageOf(restoreError)}`)
-      }
-    }
+    restoreMovedEntries(movedOut, previousDir, profileDir, failures)
     throw new Error(`desktop tianjian: third-party profile swap failed (${messageOf(error)})`
       + (failures.length === 0 ? '; the previous layer was restored' : `; restore failures: ${failures.join('; ')}`))
   }
@@ -412,20 +442,20 @@ function commitStagedLayer(profileDir: string, stagingDir: string, stamp: ThirdP
  *   rejected before the profile is touched.
  * @param profileDir - Desktop profile directory (`DSH_HOME/profiles/desktop`).
  * @param options - Template directory + running DSH family version.
- * @returns Installed/current status and the revision applied.
  * @throws When the template is invalid or the swap cannot complete (after restoring the previous layer).
  */
 export function applyThirdPartyProfileTemplate(
   profileDir: string,
   options: ApplyThirdPartyProfileOptions,
-): ApplyThirdPartyProfileOutcome {
+): void {
   const meta = readProfileTemplateMeta(options.templateDir)
   if (meta.familyVersion !== options.runtimeVersion) {
     throw new Error(`desktop tianjian: third-party profile template familyVersion ${meta.familyVersion} does not match runtime ${options.runtimeVersion}; rebuild the template for this DSH family version`)
   }
   const stamp = readStamp(profileDir, options.log)
   if (stamp?.revision === meta.revision && layerComplete(profileDir, meta)) {
-    return { status: 'current', revision: meta.revision }
+    options.log?.(`desktop tianjian: third-party profile ${meta.revision} is current; owner files are left untouched`)
+    return
   }
   const existing = readProfileManifest(profileDir)
   const templateManifest = readJson(join(options.templateDir, PROFILE_TEMPLATE_PACKAGE_FILENAME), 'template package.json')
@@ -447,11 +477,67 @@ export function applyThirdPartyProfileTemplate(
   }
   options.log?.(`desktop tianjian: third-party profile preset ${meta.revision}`
     + (stamp?.revision === undefined ? '' : ` (previous ${stamp.revision})`))
-  return {
-    status: 'installed',
-    revision: meta.revision,
-    ...(stamp?.revision === undefined ? {} : { previousRevision: stamp.revision }),
+}
+
+/**
+ * Restore the previous plugin layer kept by {@link applyThirdPartyProfileTemplate}.
+ *
+ * The current layer is swapped into `.third-party-profile-previous` in the same
+ * transaction, so the restored layer stays inspectable and a later apply can
+ * roll forward again. A missing or corrupt backup fails before the profile is
+ * touched. A repeated preset with the restored template treats the layer as
+ * current; a newer bundled template upgrades it again on the next start
+ * because the platform plugin set is authoritative.
+ * @param profileDir - Desktop profile directory (`DSH_HOME/profiles/desktop`).
+ * @param log - Diagnostic sink (default: silent).
+ * @returns The stamp of the restored layer.
+ * @throws When no complete previous layer exists or the swap cannot complete
+ *   (after restoring the layer that was current before the call).
+ */
+export function restoreThirdPartyProfileBackup(
+  profileDir: string,
+  log?: (message: string) => void,
+): ThirdPartyProfileStamp {
+  const previousDir = join(profileDir, THIRD_PARTY_PROFILE_PREVIOUS_DIR)
+  const stamp = readStamp(previousDir, log)
+  if (stamp === undefined) {
+    throw new Error(`desktop tianjian: no previous third-party plugin layer to restore (${previousDir})`)
   }
+  const missing = [PROFILE_TEMPLATE_PACKAGE_FILENAME, PROFILE_TEMPLATE_LOCKFILE_FILENAME,
+    PROFILE_TEMPLATE_COMPATIBILITY_FILENAME, PROFILE_TEMPLATE_NODE_MODULES]
+    .filter(piece => !templatePieceExists(previousDir, piece))
+  if (missing.length > 0) {
+    throw new Error(`desktop tianjian: the previous third-party plugin layer is incomplete: missing ${missing.join(', ')} (${previousDir})`)
+  }
+  const stagingDir = join(profileDir, THIRD_PARTY_PROFILE_STAGING_DIR)
+  rmSync(stagingDir, { recursive: true, force: true })
+  renameSync(previousDir, stagingDir)
+  try {
+    // The backup layer becomes the incoming layer; the current layer moves into
+    // the backup directory inside the same transactional swap.
+    commitStagedLayer(profileDir, stagingDir, stamp)
+  } catch (error) {
+    // commitStagedLayer restored the current layer. Put the old layer back into
+    // the backup directory where possible so a retry can still restore it.
+    try {
+      if (existsSync(previousDir)) {
+        for (const entry of LAYER_ENTRIES) {
+          const from = join(stagingDir, entry)
+          const to = join(previousDir, entry)
+          if (!existsSync(to) && existsSync(from)) renameSync(from, to)
+        }
+      } else if (existsSync(stagingDir)) {
+        renameSync(stagingDir, previousDir)
+      }
+    } catch {
+      // The actionable swap error owns the report; the current layer is intact.
+    }
+    throw error
+  } finally {
+    rmSync(stagingDir, { recursive: true, force: true })
+  }
+  log?.(`desktop tianjian: third-party profile rolled back to ${stamp.revision}`)
+  return stamp
 }
 
 /**
@@ -459,8 +545,8 @@ export function applyThirdPartyProfileTemplate(
  *
  * Packaged Windows builds must carry the template generated from the platform
  * manifest: a missing or corrupt template fails startup instead of silently
- * running without the platform plugin set. Other packaged builds (macOS builds
- * do not generate the template yet) and development builds skip with a warning;
+ * running without the platform plugin set. Packaged builds for platforms that
+ * carry no template (macOS) and development builds skip with a warning;
  * development can point at a generated template with
  * `DSH_TIANJIAN_THIRD_PARTY_PROFILE_DIR`.
  * @param packaged - Whether the application runs from a packaged build.
@@ -484,7 +570,7 @@ export function resolveTianjianThirdPartyProfileTemplateDir(
     const missing = missingTemplatePieces(root)
     if (missing.length > 0) {
       const detail = `desktop tianjian: packaged third-party profile template is missing ${missing.join(', ')} (${root})`
-      if (platform === 'win32') {
+      if (TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS.includes(platform)) {
         throw new Error(`${detail}; the Windows installer must carry the template built from the platform plugin manifest`)
       }
       log(`${detail}; third-party plugins are not preset`)

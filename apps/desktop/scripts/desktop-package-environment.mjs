@@ -1,6 +1,6 @@
 /** Select local test defaults or platform release settings without changing the caller's environment. */
 
-import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs'
+import { accessSync, constants, existsSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readDesktopPackageSettings as readSettings } from './desktop-file-settings.mjs'
@@ -37,10 +37,15 @@ export const TIANJIAN_WEB_PLUGIN_RESOURCE_DIR = 'tianjian-plugins/tianjian-web'
 
 // Third-party plugin profile template (#145): generated from the platform
 // manifest during packaging and shipped in resources. `apps/desktop/src/
-// tianjian-third-party-profile.ts` resolves the same directory at runtime.
+// tianjian-third-party-profile.ts` resolves the same directory at runtime;
+// a contract test pins these names to the runtime constants.
 export const TIANJIAN_THIRD_PARTY_PROFILE_RESOURCE_DIR = 'third-party-profile-template'
-/** Optional prebuilt template directory (skips generation, still verified). */
+/** Platform plugin manifest consumed by the build (`deploy/third-party-plugins.lock.json`). */
+export const TIANJIAN_THIRD_PARTY_PLUGINS_LOCK_ENV = 'DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK'
+/** Optional prebuilt template directory for Windows CI reuse (fully verified against the manifest). */
 export const TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV = 'DSH_TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_DIR'
+/** Platforms whose package carries the generated template; the runtime mirrors this list. */
+export const TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS = Object.freeze(['win32'])
 /** Files the runtime materializes; the packaging copy must be complete. */
 export const TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_PIECES = [
   'template-meta.json',
@@ -204,79 +209,77 @@ export function resolveTianjianWebPluginDir(environment) {
  * Require the platform plugin manifest on Windows package builds (ticket #145):
  * the third-party profile template is generated from this file at build time,
  * so a missing manifest would ship an installer without the platform plugin set.
- * Other platforms have no template generation yet and may leave it unset.
+ * Platforms that carry no template may leave it unset.
  * @param {NodeJS.ProcessEnv} environment Selected release settings.
  * @param {NodeJS.Platform} [platform] Target platform (default: Windows requirements).
  * @returns {string | undefined} Absolute manifest path, or undefined when optional and unset.
- * @throws {Error} unset on Windows, relative, or unreadable.
+ * @throws {Error} unset on a template-carrying platform, relative, or unreadable.
  */
 export function resolveTianjianThirdPartyPluginsLock(environment, platform = 'win32') {
-  const value = environment.DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK?.trim()
+  const value = environment[TIANJIAN_THIRD_PARTY_PLUGINS_LOCK_ENV]?.trim()
   if (value === undefined || value === '') {
-    if (platform !== 'win32') return undefined
-    throw new Error('desktop package: DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK is required (point it at the platform deploy/third-party-plugins.lock.json)')
+    if (!TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS.includes(platform)) return undefined
+    throw new Error(`desktop package: ${TIANJIAN_THIRD_PARTY_PLUGINS_LOCK_ENV} is required (point it at the platform deploy/third-party-plugins.lock.json)`)
   }
-  if (!isAbsolute(value)) throw new Error('desktop package: DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK must be an absolute file')
+  if (!isAbsolute(value)) throw new Error(`desktop package: ${TIANJIAN_THIRD_PARTY_PLUGINS_LOCK_ENV} must be an absolute file`)
   try {
     if (!statSync(value).isFile()) throw new Error('not a file')
     accessSync(value, constants.R_OK)
   } catch {
-    throw new Error('desktop package: DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK must identify a readable local file')
+    throw new Error(`desktop package: ${TIANJIAN_THIRD_PARTY_PLUGINS_LOCK_ENV} must identify a readable local file`)
   }
   return value
 }
 
-/** Validate the shipped template pieces and metadata without reading node_modules contents. */
-function validateThirdPartyProfileTemplate(directory) {
+/**
+ * Require every template piece present before electron-builder copies it.
+ *
+ * Shape and manifest validation live in one place: `verifyThirdPartyProfileTemplate`
+ * / `readProfileTemplateMeta` in `scripts/third-party-profile-template.ts` and
+ * `src/tianjian-third-party-profile.ts`. The packaging configuration only checks
+ * presence so a direct electron-builder invocation cannot omit the template,
+ * while the generation and prebuilt-template gates own the strict contract.
+ * @param {string} directory Template directory.
+ * @returns {string} The checked directory.
+ * @throws {Error} Missing pieces with the generation/fixture hint.
+ */
+function requireCompleteThirdPartyProfileTemplate(directory) {
   const missing = TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_PIECES.filter(piece => !existsSync(join(directory, piece)))
   if (missing.length > 0) {
     throw new Error(`desktop package: third-party profile template is missing ${missing.join(', ')} (${directory}); `
-      + `run 'prepare:third-party-profile' or point ${TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV} at a built template`)
-  }
-  let meta
-  try {
-    meta = JSON.parse(readFileSync(join(directory, 'template-meta.json'), 'utf8'))
-  } catch {
-    throw new Error(`desktop package: third-party profile template template-meta.json is not valid JSON (${directory})`)
-  }
-  if (meta === null || typeof meta !== 'object' || meta.schemaVersion !== 1
-    || typeof meta.revision !== 'string' || meta.revision === ''
-    || typeof meta.familyVersion !== 'string' || meta.familyVersion === ''
-    || !Array.isArray(meta.bundleOrder) || meta.bundleOrder.length === 0) {
-    throw new Error(`desktop package: third-party profile template template-meta.json is not the built shape (${directory})`)
-  }
-  if (!Array.isArray(meta.plugins) || meta.plugins.length === 0) {
-    throw new Error(`desktop package: third-party profile template must carry at least one plugin (${directory})`)
+      + `run 'prepare:third-party-profile' or set ${TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV} to a verified template`)
   }
   return directory
 }
 
 /**
- * Resolve the third-party profile template a Windows package ships (ticket #145).
+ * Resolve the third-party profile template a package ships (ticket #145).
  *
- * Windows packaging requires a complete template: either the directory the
- * `prepare:third-party-profile` step generated (`defaultDirectory`), or an
- * explicit prebuilt directory from `DSH_TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_DIR`.
- * Other platforms only ship an explicitly provided template.
+ * Only the platforms in {@link TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS} carry a
+ * template; macOS packages ship none and ignore the override, so no package can
+ * bypass the manifest gate. Windows requires the directory
+ * `prepare:third-party-profile` generated, or an explicitly provided prebuilt
+ * directory that `package-target`/`prepare-third-party-profile` verify against
+ * the manifest before packaging.
  * @param {NodeJS.ProcessEnv} environment Selected release settings.
  * @param {NodeJS.Platform} platform Target platform.
  * @param {string} defaultDirectory Generated template directory for this target.
  * @returns {string | undefined} Absolute template directory, or undefined when this platform ships none.
- * @throws {Error} relative override, missing pieces, or metadata that is not the built shape.
+ * @throws {Error} relative override or missing pieces.
  */
 export function resolveTianjianThirdPartyProfileTemplateDir(environment, platform, defaultDirectory) {
+  if (!TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS.includes(platform)) return undefined
   const override = environment[TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV]?.trim()
-  if (override === undefined || override === '') {
-    if (platform !== 'win32') return undefined
-    if (typeof defaultDirectory !== 'string' || defaultDirectory === '') {
-      throw new Error('desktop package: the third-party profile template directory could not be resolved')
+  if (override !== undefined && override !== '') {
+    if (!isAbsolute(override)) {
+      throw new Error(`desktop package: ${TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV} must be an absolute directory`)
     }
-    return validateThirdPartyProfileTemplate(defaultDirectory)
+    return requireCompleteThirdPartyProfileTemplate(override)
   }
-  if (!isAbsolute(override)) {
-    throw new Error(`desktop package: ${TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV} must be an absolute directory`)
+  if (typeof defaultDirectory !== 'string' || defaultDirectory === '') {
+    throw new Error('desktop package: the third-party profile template directory could not be resolved')
   }
-  return validateThirdPartyProfileTemplate(override)
+  return requireCompleteThirdPartyProfileTemplate(defaultDirectory)
 }
 
 /**

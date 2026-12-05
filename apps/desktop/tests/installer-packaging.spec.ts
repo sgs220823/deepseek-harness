@@ -3,7 +3,8 @@ import { TIANJIAN_WEB_PLUGIN_FIXTURE } from './fixtures/tianjian-web-plugin.ts'
 import { THIRD_PARTY_RELEASE_ENVIRONMENT, TIANJIAN_THIRD_PARTY_PROFILE_FIXTURE } from './fixtures/tianjian-third-party-release.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { PROFILE_TEMPLATE_PIECES, readProfileTemplateMeta, TIANJIAN_THIRD_PARTY_PROFILE_RESOURCE_DIR } from '../src/tianjian-third-party-profile.ts'
 import { Arch, Platform } from 'electron-builder'
 import { AppInfo, Packager } from 'app-builder-lib'
 import { expandMacro } from 'app-builder-lib/out/util/macroExpander.js'
@@ -175,10 +176,19 @@ describe('installer preparation preserves application dependencies', () => {
       DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal.test:8080',
     }
     const config = createElectronBuilderConfig({ ...base, ...THIRD_PARTY_RELEASE_ENVIRONMENT }, 'win32', 'x64')
-    // The template travels in resources under the directory the runtime resolves.
+    // The template travels in resources under the directory the runtime resolves,
+    // and every piece the runtime materializes is present in the fixture.
     expect(config.extraResources).toContainEqual({
       from: TIANJIAN_THIRD_PARTY_PROFILE_FIXTURE,
-      to: 'third-party-profile-template',
+      to: TIANJIAN_THIRD_PARTY_PROFILE_RESOURCE_DIR,
+    })
+    for (const piece of PROFILE_TEMPLATE_PIECES) {
+      expect(existsSync(join(TIANJIAN_THIRD_PARTY_PROFILE_FIXTURE, piece)), piece).toBe(true)
+    }
+    const desktopVersion = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version
+    expect(readProfileTemplateMeta(TIANJIAN_THIRD_PARTY_PROFILE_FIXTURE)).toMatchObject({
+      familyVersion: desktopVersion,
+      manifestRevision: 1,
     })
     // A Windows package without the template must never be produced: the
     // installer is the only delivery path for the platform plugin set.

@@ -52,8 +52,14 @@ export const TIANJIAN_WEB_PLUGIN_RESOURCE_DIR: string
 /** Destination of the third-party profile template inside the application resources (#145). */
 export const TIANJIAN_THIRD_PARTY_PROFILE_RESOURCE_DIR: string
 
-/** Optional prebuilt third-party profile template directory (skips generation). */
+/** Platform plugin manifest consumed by the build (`deploy/third-party-plugins.lock.json`). */
+export const TIANJIAN_THIRD_PARTY_PLUGINS_LOCK_ENV: string
+
+/** Optional prebuilt template directory for Windows CI reuse (fully verified against the manifest). */
 export const TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV: string
+
+/** Platforms whose package carries the generated template; the runtime mirrors this list. */
+export const TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS: readonly NodeJS.Platform[]
 
 /** Template files the runtime materializes; the packaged copy must be complete. */
 export const TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_PIECES: readonly string[]
@@ -62,7 +68,7 @@ export const TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_PIECES: readonly string[]
  * Require the platform plugin manifest for Windows packaging: the third-party
  * profile template is generated from it at build time.
  * @param environment Selected release settings.
- * @param platform Target platform; non-Windows may leave the setting unset.
+ * @param platform Target platform; platforms that carry no template may leave the setting unset.
  * @returns Absolute manifest path, or undefined when optional and unset.
  */
 export function resolveTianjianThirdPartyPluginsLock(
@@ -71,9 +77,9 @@ export function resolveTianjianThirdPartyPluginsLock(
 ): string | undefined
 
 /**
- * Resolve the third-party profile template shipped by a package: Windows
- * requires the generated directory (or the explicit prebuilt override) and its
- * pieces must be complete.
+ * Resolve the third-party profile template shipped by a package. Only platforms
+ * that carry a template resolve one; they require the generated directory (or
+ * the explicitly verified prebuilt override) with every piece present.
  * @param environment Selected release settings.
  * @param platform Target platform.
  * @param defaultDirectory Template directory generated for this target.

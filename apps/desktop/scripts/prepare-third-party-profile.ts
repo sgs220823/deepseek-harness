@@ -10,8 +10,9 @@
  * because native packages are platform-bound.
  *
  * `DSH_TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_DIR` selects a prebuilt template
- * instead (CI reuse); it is verified against the manifest before packaging and
- * generation is skipped.
+ * for Windows CI reuse instead; it is verified against the manifest before
+ * packaging and generation is skipped. Platforms whose package carries no
+ * template (macOS) skip this step.
  *
  * @module @deepseek-ai/dsh-desktop/scripts/prepare-third-party-profile
  */
@@ -19,18 +20,22 @@
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { desktopTargetBuildPaths, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
+import { desktopTargetBuildPaths, desktopTargetPlatform, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
+import {
+  TIANJIAN_THIRD_PARTY_PLUGINS_LOCK_ENV,
+  TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS,
+  TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV,
+} from './desktop-package-environment.mjs'
 import {
   buildThirdPartyProfileTemplate,
   loadThirdPartyPluginsLock,
+  thirdPartyFamilyVersionMismatch,
   verifyThirdPartyProfileTemplate,
   type ThirdPartyProfileCommandRunner,
 } from './third-party-profile-template.ts'
 
 const APP_ROOT = resolve(import.meta.dirname, '..')
 const REPOSITORY_ROOT = resolve(APP_ROOT, '..', '..')
-const LOCK_ENV = 'DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK'
-const TEMPLATE_DIR_ENV = 'DSH_TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_DIR'
 /** Domestic mirror default (the packaging environment normally sets DSH_DESKTOP_NPM_REGISTRY). */
 const DEFAULT_REGISTRY = 'https://registry.npmmirror.com'
 
@@ -69,17 +74,15 @@ function familyVersion(): string {
 
 async function main(): Promise<void> {
   try {
-    const manifestPath = process.env[LOCK_ENV]?.trim()
+    const manifestPath = process.env[TIANJIAN_THIRD_PARTY_PLUGINS_LOCK_ENV]?.trim()
     if (manifestPath === undefined || manifestPath === '') {
-      throw new Error(`${LOCK_ENV} is required (point it at the platform deploy/third-party-plugins.lock.json)`)
+      throw new Error(`${TIANJIAN_THIRD_PARTY_PLUGINS_LOCK_ENV} is required (point it at the platform deploy/third-party-plugins.lock.json)`)
     }
     const version = familyVersion()
     const lock = loadThirdPartyPluginsLock({ manifestPath })
-    if (lock.targetFamilyVersion !== version) {
-      throw new Error(`manifest targetFamilyVersion=${lock.targetFamilyVersion} does not match the fork family version ${version}; `
-        + 're-check the compatibility exemptions before bumping')
-    }
-    const provided = process.env[TEMPLATE_DIR_ENV]?.trim()
+    const mismatch = thirdPartyFamilyVersionMismatch(lock.targetFamilyVersion, version)
+    if (mismatch !== undefined) throw new Error(mismatch)
+    const provided = process.env[TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV]?.trim()
     if (provided !== undefined && provided !== '') {
       const verified = verifyThirdPartyProfileTemplate({ templateDir: provided, manifestPath, familyVersion: version })
       if (!verified.ok) {
@@ -89,8 +92,8 @@ async function main(): Promise<void> {
       return
     }
     const target = resolveDesktopBuildTarget(process.env)
-    if (target !== 'win-x64') {
-      console.log(`third-party profile template: skipped for ${target} (Windows x64 only)`)
+    if (!TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS.includes(desktopTargetPlatform(target).platform)) {
+      console.log(`third-party profile template: skipped for ${target} (no package carries a template)`)
       return
     }
     const outDir = join(desktopTargetBuildPaths(target, process.env).thirdPartyProfile, 'template')
@@ -106,7 +109,13 @@ async function main(): Promise<void> {
       process.exitCode = 1
       return
     }
-    console.log(`third-party profile template: ${result.meta!.revision} (${result.meta!.plugins.length} plugins) -> ${outDir}`)
+    // Re-read the generated directory through the same contract gate the
+    // prebuilt path uses, so a write that silently diverged cannot ship.
+    const verified = verifyThirdPartyProfileTemplate({ templateDir: outDir, manifestPath, familyVersion: version })
+    if (!verified.ok) {
+      throw new Error(`generated third-party profile template failed verification:\n${verified.failures.join('\n')}`)
+    }
+    console.log(`third-party profile template: ${verified.meta!.revision} (${verified.meta!.plugins.length} plugins) -> ${outDir}`)
   } catch (error) {
     console.error(`third-party profile template: ${messageOf(error)}`)
     process.exitCode = 1

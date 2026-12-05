@@ -6,6 +6,8 @@ import { expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({ root: '', directory: '' }))
 vi.mock('../scripts/desktop-package-environment.mjs', () => ({
+  TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS: ['win32'],
+  TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV: 'DSH_TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_DIR',
   loadDesktopPackageEnvironment: () => ({ DSH_DESKTOP_WINDOWS_TOKEN_PIN: 'credential-sentinel' }),
   resolveTianjianGatewayUrl: () => 'http://gateway.internal.test:8080',
   resolveTianjianThirdPartyPluginsLock: () => 'C:\\fixture\\third-party-plugins.lock.json',

@@ -65,7 +65,8 @@ export interface ThirdPartyPlugin {
   readonly integrity: string
   readonly order: number
   readonly enabled: boolean
-  readonly compatibility: ThirdPartyPluginCompatibility
+  /** Present only when the manifest declares an exemption (omitted means none). */
+  readonly compatibility?: ThirdPartyPluginCompatibility
   readonly risk: string
 }
 
@@ -277,6 +278,24 @@ export function thirdPartyManifestHash(lock: ThirdPartyPluginsLock): string {
   return createHash('sha256').update(canonicalJson(lock), 'utf8').digest('hex')
 }
 
+/**
+ * Compare the manifest target family with the fork family version.
+ *
+ * One helper owns the compatibility-bump instruction so `package-target`,
+ * `prepare-third-party-profile` and the template builder cannot drift.
+ * @param targetFamilyVersion - `targetFamilyVersion` from the platform manifest.
+ * @param familyVersion - Running fork/desktop family version.
+ * @returns An actionable mismatch message, or undefined when they match.
+ */
+export function thirdPartyFamilyVersionMismatch(
+  targetFamilyVersion: string,
+  familyVersion: string,
+): string | undefined {
+  if (targetFamilyVersion === familyVersion) return undefined
+  return `third-party plugin manifest targetFamilyVersion=${targetFamilyVersion} does not match the fork family version ${familyVersion}; `
+    + 're-check the compatibility exemptions before bumping'
+}
+
 /** Inputs of the template revision (mirrors the platform formula). */
 export interface ProfileTemplateRevisionInput {
   readonly familyVersion: string
@@ -326,8 +345,9 @@ export function renderThirdPartyProfilePackageJson(lock: ThirdPartyPluginsLock):
 export function renderThirdPartyProfileCompatibility(lock: ThirdPartyPluginsLock): Record<string, string[]> {
   const out: Record<string, string[]> = {}
   for (const plugin of enabledPluginsInOrder(lock)) {
-    if (plugin.compatibility.runtimeVersions.length > 0) {
-      out[`${plugin.package}@${plugin.version}`] = [...plugin.compatibility.runtimeVersions]
+    const runtimeVersions = plugin.compatibility?.runtimeVersions
+    if (runtimeVersions !== undefined && runtimeVersions.length > 0) {
+      out[`${plugin.package}@${plugin.version}`] = [...runtimeVersions]
     }
   }
   return out
@@ -406,9 +426,8 @@ export function verifyThirdPartyProfileTemplate(
   } catch (error) {
     return { ok: false, failures: [messageOf(error)] }
   }
-  if (lock.targetFamilyVersion !== options.familyVersion) {
-    failures.push(`manifest targetFamilyVersion=${lock.targetFamilyVersion} does not match the fork family version ${options.familyVersion}`)
-  }
+  const manifestMismatch = thirdPartyFamilyVersionMismatch(lock.targetFamilyVersion, options.familyVersion)
+  if (manifestMismatch !== undefined) failures.push(manifestMismatch)
   if (meta.familyVersion !== options.familyVersion) {
     failures.push(`template familyVersion=${meta.familyVersion} does not match the fork family version ${options.familyVersion}`)
   }
@@ -549,14 +568,9 @@ export async function buildThirdPartyProfileTemplate(
   } catch (error) {
     return { ok: false, outDir, failures: [messageOf(error)] }
   }
-  if (lock.targetFamilyVersion !== options.familyVersion) {
-    return {
-      ok: false,
-      outDir,
-      failures: [
-        `desktop third-party template: manifest targetFamilyVersion=${lock.targetFamilyVersion} does not match the fork family version ${options.familyVersion}; re-check the compatibility exemptions before bumping`,
-      ],
-    }
+  const familyMismatch = thirdPartyFamilyVersionMismatch(lock.targetFamilyVersion, options.familyVersion)
+  if (familyMismatch !== undefined) {
+    return { ok: false, outDir, failures: [`desktop third-party template: ${familyMismatch}`] }
   }
   if (options.registryUrl.trim() === '') {
     return { ok: false, outDir, failures: ['desktop third-party template: registry is empty; template dependencies are installed at build time'] }

@@ -10,8 +10,8 @@ import {
 } from '@deepseek-ai/dsh-desktop-publisher/desktop-auto-update-environment.mjs'
 import { desktopArtifactOutput, desktopTargetBuildPaths } from './desktop-build-paths.mjs'
 import { packageMacOSArtifacts, type DesktopPrepackagedArtifact } from './package-macos.ts'
-import { loadDesktopPackageEnvironment, localMacOSPackageEnvironment, resolveTianjianGatewayUrl, resolveTianjianThirdPartyPluginsLock, resolveTianjianWebPluginDir, validateDesktopPackageEnvironment } from './desktop-package-environment.mjs'
-import { loadThirdPartyPluginsLock, verifyThirdPartyProfileTemplate } from './third-party-profile-template.ts'
+import { TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS, TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV, loadDesktopPackageEnvironment, localMacOSPackageEnvironment, resolveTianjianGatewayUrl, resolveTianjianThirdPartyPluginsLock, resolveTianjianWebPluginDir, validateDesktopPackageEnvironment } from './desktop-package-environment.mjs'
+import { loadThirdPartyPluginsLock, thirdPartyFamilyVersionMismatch, verifyThirdPartyProfileTemplate } from './third-party-profile-template.ts'
 import { createPackagingRun, recordPackagingEvent } from './packaging-run.mjs'
 import { withWindowsSigningStage } from './windows-signing-stage.mjs'
 import { prepareWindowsSignatureCacheDirectory, resolveWindowsSignatureCacheDirectory } from './windows-signature-cache-directory.mjs'
@@ -148,13 +148,12 @@ function validateThirdPartyProfileReleaseInputs(
   environment: NodeJS.ProcessEnv,
   productVersion: string,
 ): void {
-  if (target.platform !== 'win32') return
-  const manifestPath = resolveTianjianThirdPartyPluginsLock(environment, 'win32')!
+  if (!TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS.includes(target.platform)) return
+  const manifestPath = resolveTianjianThirdPartyPluginsLock(environment, target.platform)!
   const lock = loadThirdPartyPluginsLock({ manifestPath })
-  if (lock.targetFamilyVersion !== productVersion) {
-    throw new Error(`desktop package: third-party manifest targetFamilyVersion=${lock.targetFamilyVersion} does not match product version ${productVersion}; re-check the compatibility exemptions before bumping`)
-  }
-  const provided = environment.DSH_TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_DIR?.trim()
+  const mismatch = thirdPartyFamilyVersionMismatch(lock.targetFamilyVersion, productVersion)
+  if (mismatch !== undefined) throw new Error(`desktop package: ${mismatch}`)
+  const provided = environment[TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV]?.trim()
   if (provided !== undefined && provided !== '') {
     const verified = verifyThirdPartyProfileTemplate({ templateDir: provided, manifestPath, familyVersion: productVersion })
     if (!verified.ok) {
@@ -571,7 +570,9 @@ export async function packageTarget(
   // The Windows package ships the platform third-party plugin profile template
   // (#145): generate it from the manifest now, before electron-builder copies it
   // into resources. A prebuilt template directory skips generation (verified above).
-  if (target.platform === 'win32') await execute(['run', 'prepare:third-party-profile'], targetEnv)
+  if (TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS.includes(target.platform)) {
+    await execute(['run', 'prepare:third-party-profile'], targetEnv)
+  }
   const buildMacArtifact = (artifact: DesktopPrepackagedArtifact) => execute(
     desktopElectronBuilderArguments(target, false, artifact), artifact.format === 'zip'
       ? { ...electronBuilderEnv, ELECTRON_BUILDER_COMPRESSION_LEVEL: String(mac?.zipCompressionLevel) }

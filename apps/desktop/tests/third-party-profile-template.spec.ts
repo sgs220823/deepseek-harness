@@ -46,18 +46,20 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
-/** Mutable deep clone of a lock (tests edit manifest fields before validating). */
-function mutableLock(lock: ThirdPartyPluginsLock): {
+/** Mutable deep copy of a lock (tests edit manifest fields before validating). */
+interface MutableManifest {
   schemaVersion: number
   revision: number
   targetFamilyVersion: string
   plugins: Array<Record<string, unknown>>
-} {
-  return structuredClone(lock) as unknown as {
-    schemaVersion: number
-    revision: number
-    targetFamilyVersion: string
-    plugins: Array<Record<string, unknown>>
+}
+
+function mutableLock(lock: ThirdPartyPluginsLock): MutableManifest {
+  return {
+    schemaVersion: lock.schemaVersion,
+    revision: lock.revision,
+    targetFamilyVersion: lock.targetFamilyVersion,
+    plugins: lock.plugins.map(plugin => Object.fromEntries(Object.entries(plugin))),
   }
 }
 
@@ -89,7 +91,7 @@ function fixtureRunner(options: {
   }
 }
 
-function plugin(overrides: Partial<ThirdPartyPlugin> & Pick<ThirdPartyPlugin, 'id' | 'package' | 'version' | 'order'>): Record<string, unknown> {
+function plugin(overrides: Partial<ThirdPartyPlugin> & Pick<ThirdPartyPlugin, 'id' | 'package' | 'version' | 'order'>): ThirdPartyPlugin {
   const { compatibility, ...rest } = overrides
   return {
     source: { type: 'npm' },
@@ -102,12 +104,12 @@ function plugin(overrides: Partial<ThirdPartyPlugin> & Pick<ThirdPartyPlugin, 'i
   }
 }
 
-function writeManifest(path: string, lock: ThirdPartyPluginsLock): string {
+function writeManifest(path: string, lock: unknown): string {
   writeFileSync(path, `${JSON.stringify(lock, null, 2)}\n`)
   return path
 }
 
-const SIMPLE_LOCK = {
+const SIMPLE_LOCK: ThirdPartyPluginsLock = {
   schemaVersion: 1,
   revision: 2,
   targetFamilyVersion: '1.0.0',
@@ -115,7 +117,7 @@ const SIMPLE_LOCK = {
     plugin({ id: 'dsh-context', package: 'dsh-context', version: '0.90.1', order: 1 }),
     plugin({ id: 'dsh-mnemon', package: 'dsh-mnemon', version: '0.5.60', order: 2 }),
   ],
-} as unknown as ThirdPartyPluginsLock
+}
 
 describe('platform plugin manifest contract', () => {
   it('reads the platform manifest with the exact nine plugins and pinned bundle order', () => {
@@ -180,17 +182,18 @@ describe('platform plugin manifest contract', () => {
   it('rejects latest/range versions and unknown manifest fields', () => {
     const latest = mutableLock(SIMPLE_LOCK)
     latest.plugins[0]!.version = 'latest'
-    expect(() => loadThirdPartyPluginsLock({ manifestPath: writeManifest(join(temporaryRoot('manifest-'), 'latest.json'), latest as unknown as ThirdPartyPluginsLock) }))
+    expect(() => loadThirdPartyPluginsLock({ manifestPath: writeManifest(join(temporaryRoot('manifest-'), 'latest.json'), latest) }))
       .toThrow(/exact version/u)
     const extra = { ...mutableLock(SIMPLE_LOCK), pinned: true }
-    expect(() => loadThirdPartyPluginsLock({ manifestPath: writeManifest(join(temporaryRoot('manifest-'), 'extra.json'), extra as unknown as ThirdPartyPluginsLock) }))
+    expect(() => loadThirdPartyPluginsLock({ manifestPath: writeManifest(join(temporaryRoot('manifest-'), 'extra.json'), extra) }))
       .toThrow(/unknown field "pinned"/u)
   })
 
   it('omits disabled plugins from dependencies, bundles and the template metadata', async () => {
-    const disabled = mutableLock(SIMPLE_LOCK)
-    disabled.plugins[1]!.enabled = false
-    const lock = disabled as unknown as ThirdPartyPluginsLock
+    const lock: ThirdPartyPluginsLock = {
+      ...SIMPLE_LOCK,
+      plugins: [SIMPLE_LOCK.plugins[0]!, { ...SIMPLE_LOCK.plugins[1]!, enabled: false }],
+    }
     expect(renderThirdPartyProfilePackageJson(lock).dependencies).toEqual({ 'dsh-context': '0.90.1' })
     expect(renderThirdPartyProfilePackageJson(lock).dsh.profile.bundles)
       .not.toContain('dsh-mnemon')
@@ -286,7 +289,7 @@ describe('buildThirdPartyProfileTemplate', () => {
     const root = temporaryRoot('third-party-build-')
     const bytes = new TextEncoder().encode('fixture tarball bytes')
     const integrity = `sha256-${createHash('sha256').update(bytes).digest('base64')}`
-    const githubLock = {
+    const githubLock: ThirdPartyPluginsLock = {
       schemaVersion: 1,
       revision: 1,
       targetFamilyVersion: '1.0.0',
@@ -302,7 +305,7 @@ describe('buildThirdPartyProfileTemplate', () => {
         integrity,
       })],
     }
-    const manifestPath = writeManifest(join(root, 'manifest.json'), githubLock as unknown as ThirdPartyPluginsLock)
+    const manifestPath = writeManifest(join(root, 'manifest.json'), githubLock)
     const options = {
       manifestPath,
       outDir: join(root, 'template'),
@@ -355,7 +358,7 @@ describe('verifyThirdPartyProfileTemplate', () => {
     // A template built from another manifest revision must not pass for this one.
     const stale = mutableLock(SIMPLE_LOCK)
     stale.revision = 3
-    const staleManifest = writeManifest(join(root, 'stale.json'), stale as unknown as ThirdPartyPluginsLock)
+    const staleManifest = writeManifest(join(root, 'stale.json'), stale)
     const staleResult = verifyThirdPartyProfileTemplate({ templateDir: outDir, manifestPath: staleManifest, familyVersion: '1.0.0' })
     expect(staleResult.ok).toBe(false)
     expect(staleResult.failures.join('\n')).toMatch(/manifestRevision/u)
