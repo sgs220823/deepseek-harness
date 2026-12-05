@@ -23,6 +23,7 @@ describe('desktop build paths', () => {
       'dsh',
       'dshPnpm',
       'electron',
+      'thirdPartyProfile',
       'packedDsh',
       'packedVendor',
       'packedLandlock',

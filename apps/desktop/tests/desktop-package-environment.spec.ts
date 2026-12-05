@@ -2,9 +2,11 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { loadDesktopPackageEnvironment, localMacOSPackageEnvironment, resolveTianjianGatewayUrl, resolveTianjianWebPluginDir, validateDesktopPackageEnvironment } from '../scripts/desktop-package-environment.mjs'
+import { loadDesktopPackageEnvironment, localMacOSPackageEnvironment, resolveTianjianGatewayUrl, resolveTianjianThirdPartyPluginsLock, resolveTianjianThirdPartyProfileTemplateDir, resolveTianjianWebPluginDir, TIANJIAN_THIRD_PARTY_PLUGINS_LOCK_ENV, TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS, TIANJIAN_THIRD_PARTY_PROFILE_RESOURCE_DIR, TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV, TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_PIECES, validateDesktopPackageEnvironment } from '../scripts/desktop-package-environment.mjs'
 import { resolveWindowsPackageSettings } from '../scripts/windows-package-settings.mjs'
+import { PROFILE_TEMPLATE_PIECES, TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS as RUNTIME_PLATFORMS, TIANJIAN_THIRD_PARTY_PROFILE_RESOURCE_DIR as RUNTIME_RESOURCE_DIR } from '../src/tianjian-third-party-profile.ts'
 import { TIANJIAN_GATEWAY_ORIGIN_CASES } from './fixtures/tianjian-gateway-cases.ts'
+import { TIANJIAN_THIRD_PARTY_MANIFEST_FIXTURE, TIANJIAN_THIRD_PARTY_PROFILE_FIXTURE } from './fixtures/tianjian-third-party-release.ts'
 
 const WINDOWS = { platform: 'win32', arch: 'x64' } as const
 const MACOS = { platform: 'darwin', arch: 'arm64' } as const
@@ -49,6 +51,8 @@ describe('TianJian gateway release setting (spec #126)', () => {
         'DSH_DESKTOP_AUTO_UPDATE_ENV=test',
         'DSH_TIANJIAN_GATEWAY_URL=http://gateway.internal.example:8080',
         `DSH_TIANJIAN_WEB_PLUGIN_DIR=${join(directory, 'web')}`,
+        `${TIANJIAN_THIRD_PARTY_PLUGINS_LOCK_ENV}=${join(directory, 'third-party-plugins.lock.json')}`,
+        `${TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV}=${join(directory, 'template')}`,
         '',
       ].join('\n'))
       const loaded = loadDesktopPackageEnvironment('win32', {
@@ -56,6 +60,10 @@ describe('TianJian gateway release setting (spec #126)', () => {
       }, directory, { unsigned: true })
       expect(loaded.DSH_TIANJIAN_GATEWAY_URL).toBe('http://gateway.internal.example:8080')
       expect(loaded.DSH_TIANJIAN_WEB_PLUGIN_DIR).toBe(join(directory, 'web'))
+      // Ticket #145: the platform manifest and the optional prebuilt template are
+      // release inputs like the gateway/plugin settings, so presets keep them too.
+      expect(loaded.DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK).toBe(join(directory, 'third-party-plugins.lock.json'))
+      expect(loaded.DSH_TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_DIR).toBe(join(directory, 'template'))
     })
   })
 
@@ -474,5 +482,39 @@ describe('shared workbench plugin release setting (spec #126, ticket #132)', () 
       await writeFile(join(root, 'dist', 'client.js'), '')
       expect(resolveTianjianWebPluginDir({ DSH_TIANJIAN_WEB_PLUGIN_DIR: root })).toBe(root)
     })
+  })
+})
+
+describe('third-party plugin profile release inputs (ticket #145)', () => {
+  it('requires a readable platform plugin manifest for Windows packaging only', () => {
+    expect(() => resolveTianjianThirdPartyPluginsLock({}, 'win32'))
+      .toThrow(/DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK is required/u)
+    expect(() => resolveTianjianThirdPartyPluginsLock({ DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK: 'relative.json' }, 'win32'))
+      .toThrow(/must be an absolute file/u)
+    expect(() => resolveTianjianThirdPartyPluginsLock({ DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK: join(tmpdir(), 'missing-lock.json') }, 'win32'))
+      .toThrow(/readable local file/u)
+    expect(resolveTianjianThirdPartyPluginsLock({ DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK: TIANJIAN_THIRD_PARTY_MANIFEST_FIXTURE }, 'win32'))
+      .toBe(TIANJIAN_THIRD_PARTY_MANIFEST_FIXTURE)
+    expect(resolveTianjianThirdPartyPluginsLock({}, 'darwin')).toBeUndefined()
+  })
+
+  it('requires a complete template on Windows and never ships one on other platforms', () => {
+    expect(() => resolveTianjianThirdPartyProfileTemplateDir({}, 'win32', join(tmpdir(), 'missing-template')))
+      .toThrow(/third-party profile template is missing template-meta\.json/u)
+    expect(() => resolveTianjianThirdPartyProfileTemplateDir({ [TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV]: 'relative/template' }, 'win32', 'unused'))
+      .toThrow(/must be an absolute directory/u)
+    expect(resolveTianjianThirdPartyProfileTemplateDir({}, 'win32', TIANJIAN_THIRD_PARTY_PROFILE_FIXTURE))
+      .toBe(TIANJIAN_THIRD_PARTY_PROFILE_FIXTURE)
+    // macOS packages carry no template: the override is ignored instead of
+    // shipping a prebuilt directory that no manifest gate verified.
+    expect(resolveTianjianThirdPartyProfileTemplateDir({}, 'darwin', join(tmpdir(), 'missing-template'))).toBeUndefined()
+    expect(resolveTianjianThirdPartyProfileTemplateDir({ [TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV]: TIANJIAN_THIRD_PARTY_PROFILE_FIXTURE }, 'darwin', 'unused'))
+      .toBeUndefined()
+  })
+
+  it('keeps the packaging template contract in lockstep with the runtime', () => {
+    expect(TIANJIAN_THIRD_PARTY_PROFILE_RESOURCE_DIR).toBe(RUNTIME_RESOURCE_DIR)
+    expect(TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS).toEqual(RUNTIME_PLATFORMS)
+    expect(TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_PIECES).toEqual([...PROFILE_TEMPLATE_PIECES])
   })
 })

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "revision": "fixture-r1",
+  "familyVersion": "0.2.3-alpha.3-tj.3",
+  "manifestRevision": 1,
+  "manifestHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "lockfileHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "bundleOrder": [
+    "@deepseek-ai/dsh-base",
+    "@deepseek-ai/dsh-web-app",
+    "dsh-context"
+  ],
+  "plugins": [
+    {
+      "id": "dsh-context",
+      "package": "dsh-context",
+      "version": "0.90.1",
+      "order": 1,
+      "integrity": "sha512-AAAA"
+    }
+  ]
+}

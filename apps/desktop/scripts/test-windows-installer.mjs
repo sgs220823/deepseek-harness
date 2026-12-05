@@ -51,6 +51,9 @@ try {
       ?? 'https://test.example.com',
     DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: signingEnvironment.DSH_DESKTOP_MANDATORY_UPDATE_CONFIG
       ?? JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
+    // Installer UI smoke only: the packaged third-party profile template is not
+    // exercised here, but the packaging configuration requires a complete one.
+    DSH_TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_DIR: join(appRoot, 'tests', 'fixtures', 'third-party-profile-template'),
     ...signingRun ? { DSH_DESKTOP_PACKAGING_RUN_DIR: signingRun.directory } : {},
   })
   const { createElectronBuilderConfig } = await import('../electron-builder.config.mjs')

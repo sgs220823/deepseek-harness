@@ -22,6 +22,7 @@ import {
 import type { DesktopPaths } from './paths.ts'
 import type { DesktopRelease } from './release.ts'
 import { readDesktopRuntime } from './runtime-tree.ts'
+import { applyThirdPartyProfileTemplate } from './tianjian-third-party-profile.ts'
 import { initProfile, removeLinkProjections, sanitizeProfile } from '@deepseek-ai/dsh-app-boot'
 import { PROFILE_TEMPLATES, type ProfileTemplate } from '@deepseek-ai/dsh-official-bundles'
 
@@ -80,16 +81,29 @@ export class DesktopProjectManager {
    * Load application metadata and prepare the external plugin profile without installing packages.
    * @param seedProfilePatch - optional owner seeding run under the profile lock, after
    *   migration and before `initProfile` writes its own patch template.
+   * @param thirdPartyProfile - optional bundled third-party plugin template (#145),
+   *   materialized after `initProfile` and before the Host starts. A template
+   *   revision change replaces the plugin layer and keeps owner files intact.
    */
-  async applyRelease(seedProfilePatch?: (profileDir: string) => void): Promise<void> {
+  async applyRelease(
+    seedProfilePatch?: (profileDir: string) => void,
+    thirdPartyProfile?: { readonly templateDir: string; readonly log?: (message: string) => void },
+  ): Promise<void> {
     await this.withLock(() => {
       // Validation only: an unreadable or mismatched runtime descriptor stops preparation before the Host starts.
-      readDesktopRuntime(this.runtime.dsh)
+      const runtime = readDesktopRuntime(this.runtime.dsh)
       migrateProfileSettings(this.paths.profile)
       // First-creation profile patch seeding belongs to the desktop profile owner;
       // running it under the lock keeps user edits and the Host's initProfile apart.
       seedProfilePatch?.(this.paths.profile)
       createPluginProfile(this.paths.profile)
+      if (thirdPartyProfile !== undefined) {
+        applyThirdPartyProfileTemplate(this.paths.profile, {
+          templateDir: thirdPartyProfile.templateDir,
+          runtimeVersion: runtime.release.version,
+          ...(thirdPartyProfile.log === undefined ? {} : { log: thirdPartyProfile.log }),
+        })
+      }
       removeLinkProjections(this.paths.profile)
     })
   }

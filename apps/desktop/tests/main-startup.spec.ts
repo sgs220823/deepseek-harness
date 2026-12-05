@@ -422,6 +422,12 @@ vi.mock('../src/tianjian-profile.ts', async importOriginal => ({
   resolveTianjianWebPluginEntry: profileSeed.resolve,
   seedTianjianProfilePatch: profileSeed.seed,
 }))
+vi.mock('../src/tianjian-third-party-profile.ts', async importOriginal => ({
+  ...await importOriginal<typeof import('../src/tianjian-third-party-profile.ts')>(),
+  // The real resolver checks the packaged resources; main-startup uses a
+  // symbolic resources path, so the profile module's own tests cover the lookup.
+  resolveTianjianThirdPartyProfileTemplateDir: vi.fn(() => undefined),
+}))
 vi.mock('../src/host-process.ts', async importOriginal => ({
   ...await importOriginal<typeof import('../src/host-process.ts')>(), DesktopHostProcess: harness.FakeHost,
 }))

@@ -28,7 +28,7 @@ import {
 import { resolveDesktopBuildCommit } from './desktop-build-commit.mjs'
 import { resolveDesktopBuildVersion } from './desktop-build-version.mjs'
 import { resolveDesktopPolicyEnvironment } from './desktop-policy-environment.mjs'
-import { resolveTianjianGatewayUrl, resolveTianjianWebPluginDir, TIANJIAN_WEB_PLUGIN_PIECES, TIANJIAN_WEB_PLUGIN_RESOURCE_DIR } from './desktop-package-environment.mjs'
+import { resolveTianjianGatewayUrl, resolveTianjianThirdPartyProfileTemplateDir, resolveTianjianWebPluginDir, TIANJIAN_THIRD_PARTY_PROFILE_RESOURCE_DIR, TIANJIAN_WEB_PLUGIN_PIECES, TIANJIAN_WEB_PLUGIN_RESOURCE_DIR } from './desktop-package-environment.mjs'
 import { desktopArtifactOutput, desktopTargetBuildPaths, resolveDesktopBuildTarget } from './desktop-build-paths.mjs'
 import { installWindowsDirectoryInstaller } from './windows-directory-installer.mjs'
 import { preserveWindowsRuntimeSignature, signWindowsCode } from './windows-runtime-signature.mjs'
@@ -80,6 +80,11 @@ export function createElectronBuilderConfig(
   const macOSSigning = packagesMacOS && !unsigned ? resolveMacOSSigningEnvironment(env) : undefined
   if (packagesMacOS && !unsigned && !skipNotarization) resolveMacOSNotarizationEnvironment(env)
   const buildPaths = desktopTargetBuildPaths(resolveDesktopBuildTarget(env, hostPlatform, hostArch), env)
+  // Third-party plugins (#145): the Windows package carries the profile template
+  // generated from the platform manifest; a missing/incomplete template must stop
+  // the build instead of shipping an installer without the platform plugin set.
+  const thirdPartyTemplateDir = resolveTianjianThirdPartyProfileTemplateDir(
+    env, resolvedPlatform, join(buildPaths.thirdPartyProfile, 'template'))
   const output = desktopArtifactOutput(buildPaths, { unsigned, skipNotarization })
   let primaryRuntimeDestination
   let dshDestination
@@ -184,6 +189,10 @@ export function createElectronBuilderConfig(
         from: tianjianWebPluginDir, to: TIANJIAN_WEB_PLUGIN_RESOURCE_DIR,
         filter: [...TIANJIAN_WEB_PLUGIN_PIECES],
       },
+      // Third-party plugin profile template (#145): generated from the platform
+      // manifest at packaging time; the desktop runtime presets it into the
+      // local profile on first creation and template-revision changes.
+      ...(thirdPartyTemplateDir === undefined ? [] : [{ from: thirdPartyTemplateDir, to: TIANJIAN_THIRD_PARTY_PROFILE_RESOURCE_DIR }]),
       { from: fileURLToPath(new URL('../resources/icon-windows.png', import.meta.url)), to: 'icon.png' },
       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
       ...(packagesWindows ? [{ from: fileURLToPath(new URL('../resources/tray-windows.ico', import.meta.url)), to: 'tray.ico' }] : []),

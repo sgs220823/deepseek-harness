@@ -75,6 +75,8 @@ macOS 和 Windows 未签名安装包使用与本地 Web 构建相同的本地化
 
 面向业务平台的桌面构建必须设置 `DSH_TIANJIAN_GATEWAY_URL`（主进程包内置的裸 `http(s)` origin）与 `DSH_TIANJIAN_WEB_PLUGIN_DIR`（已构建共享工作台插件的绝对目录，含 `package.json`、`src/host.ts`、`dist/client.js` 三件）；缺失、非 origin 或三件不全都会让 `--check` 与打包 configuration 阶段在构建前失败。打包会把这三件复制到 `resources/tianjian-plugins/tianjian-web`，profile 首建以 `file://` 插入该插件。两者都是公开 preset 字段，只认选中的配置文件或 preset：shell 导出的同名环境变量在发布打包时一律忽略。本地 macOS 未签名构建是例外，仍从 ambient 环境读取这两项。
 
+Windows 包还要求 `DSH_TIANJIAN_THIRD_PARTY_PLUGINS_LOCK`，即平台插件清单的绝对路径（`deploy/third-party-plugins.lock.json`）。打包在构建期按该清单生成桌面 profile 模板（精确版本、bundle 顺序、兼容豁免），复制到 `resources/third-party-profile-template`；首次运行与每次模板 revision 变化时落到 `$DSH_HOME/profiles/desktop`，保留会话、工作区、profile patch 与插件状态。缺少清单时 `--check` 与打包配置阶段失败。只有 Windows 包携带该模板；macOS 包不携带，并忽略模板设置。CI 复用可用 `DSH_TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_DIR` 指定预构建的 Windows 模板目录：打包前按清单校验，跳过生成。升级失败时旧插件层保留在 `.third-party-profile-previous`，Desktop 退出后运行 `pnpm --dir apps/desktop run rollback:third-party-profile` 可恢复。
+
 两个手动打包工作流都接受 `test_release_id`。留空沿用机器 preset；非空值必须是 32 位小写十六进制字符串，且仅允许 test preset。加载器通过 `PACKAGE_TEST_RELEASE_ID` 应用覆盖值，不修改 preset 文件。同一平台连续升级测试需使用相同值。轮换默认值只影响后续构建：已安装客户端保留原更新地址，旧对象仍可访问，除非另行删除。随机前缀降低地址的可发现性，但不提供下载身份认证。
 
 不选择机器 preset 时，打包、上传以及手动 macOS 签名检查（本地 macOS 未签名构建除外）使用 `apps/desktop/.env.windows` 或 `.env.macos`，由目标平台选择。复制对应的 [Windows 模板](../.env.windows.example) 或 [macOS 模板](../.env.macos.example)，填写本机配置；Git 忽略这两个本地文件，安装产物也不包含它们。发布字段只从选定的配置文件读取，不回退到系统或 shell 中的同名变量；`PATH`、代理和构建工具环境仍保留。发布版本是命令参数而非发布字段，上传从打包写下的完成记录中读取它。文件使用 UTF-8，支持 BOM；相对证书、SignTool、Apple API Key 和钥匙串路径以 `apps/desktop` 为基准，变量值不做 shell 展开，包含 `#` 或空格的密码需要引号。Windows CI 读取相同的机器 preset。

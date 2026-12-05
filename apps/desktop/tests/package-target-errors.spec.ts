@@ -6,11 +6,26 @@ import { expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({ root: '', directory: '' }))
 vi.mock('../scripts/desktop-package-environment.mjs', () => ({
+  TIANJIAN_THIRD_PARTY_PROFILE_PLATFORMS: ['win32'],
+  TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_ENV: 'DSH_TIANJIAN_THIRD_PARTY_PROFILE_TEMPLATE_DIR',
   loadDesktopPackageEnvironment: () => ({ DSH_DESKTOP_WINDOWS_TOKEN_PIN: 'credential-sentinel' }),
   resolveTianjianGatewayUrl: () => 'http://gateway.internal.test:8080',
+  resolveTianjianThirdPartyPluginsLock: () => 'C:\\fixture\\third-party-plugins.lock.json',
   resolveTianjianWebPluginDir: () => 'C:\\fixture\\tianjian-web',
   validateDesktopPackageEnvironment: () => {},
 }))
+// The manifest gate is exercised by its own specs; this test owns parent-failure
+// redaction, so the configuration stage must pass with a fixture manifest.
+vi.mock('../scripts/third-party-profile-template.ts', async (importOriginal) => {
+  const original = await importOriginal<typeof import('../scripts/third-party-profile-template.ts')>()
+  const { readFileSync } = await import('node:fs')
+  const version = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version
+  return {
+    ...original,
+    loadThirdPartyPluginsLock: () => ({ schemaVersion: 1, revision: 1, targetFamilyVersion: version, plugins: [] }),
+    verifyThirdPartyProfileTemplate: () => ({ ok: true, failures: [] }),
+  }
+})
 vi.mock('../scripts/macos-signing-keychain.mjs', () => ({
   withMacOSSigningKeychain: async (_environment: object, action: (environment: object) => Promise<unknown>) => action({}),
 }))

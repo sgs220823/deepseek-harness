@@ -1,8 +1,10 @@
 import { readInstallerLocales } from '../scripts/installer-locales.mjs'
 import { TIANJIAN_WEB_PLUGIN_FIXTURE } from './fixtures/tianjian-web-plugin.ts'
+import { THIRD_PARTY_RELEASE_ENVIRONMENT, TIANJIAN_THIRD_PARTY_PROFILE_FIXTURE } from './fixtures/tianjian-third-party-release.ts'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { PROFILE_TEMPLATE_PIECES, readProfileTemplateMeta, TIANJIAN_THIRD_PARTY_PROFILE_RESOURCE_DIR } from '../src/tianjian-third-party-profile.ts'
 import { Arch, Platform } from 'electron-builder'
 import { AppInfo, Packager } from 'app-builder-lib'
 import { expandMacro } from 'app-builder-lib/out/util/macroExpander.js'
@@ -50,6 +52,7 @@ describe('installer preparation preserves application dependencies', () => {
     execute.mockClear()
     write.mockClear()
     const env = {
+      ...THIRD_PARTY_RELEASE_ENVIRONMENT,
       DSH_DESKTOP_APP_ID: 'com.example.installer',
       DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE,
       DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal.test:8080',
@@ -115,6 +118,7 @@ describe('installer preparation preserves application dependencies', () => {
   it('names unsigned Windows artifacts so they cannot pass for release builds', async () => {
     const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
     const config = createElectronBuilderConfig({
+      ...THIRD_PARTY_RELEASE_ENVIRONMENT,
       DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE,
       DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal.test:8080',
       DSH_DESKTOP_APP_ID: 'com.example.installer',
@@ -138,6 +142,7 @@ describe('installer preparation preserves application dependencies', () => {
       writeFileSync(join(root, 'dist', 'client.js'), '')
       const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
       const config = createElectronBuilderConfig({
+        ...THIRD_PARTY_RELEASE_ENVIRONMENT,
         DSH_DESKTOP_APP_ID: 'com.example.installer',
         DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
         DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
@@ -156,6 +161,39 @@ describe('installer preparation preserves application dependencies', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+
+  it('bundles the third-party profile template generated from the platform manifest', async () => {
+    const { createElectronBuilderConfig } = await import('../scripts/electron-builder-config.mjs')
+    const base = {
+      DSH_DESKTOP_APP_ID: 'com.example.installer',
+      DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN: 'https://policy.example.com',
+      DSH_DESKTOP_MANDATORY_UPDATE_CONFIG: JSON.stringify({ allowedAuthOrigins: ['https://login.example.com'] }),
+      DSH_DESKTOP_TARGET_PLATFORM: 'win32',
+      DSH_DESKTOP_TARGET_ARCH: 'x64',
+      DSH_DESKTOP_UNSIGNED: '1',
+      DSH_TIANJIAN_WEB_PLUGIN_DIR: TIANJIAN_WEB_PLUGIN_FIXTURE,
+      DSH_TIANJIAN_GATEWAY_URL: 'http://gateway.internal.test:8080',
+    }
+    const config = createElectronBuilderConfig({ ...base, ...THIRD_PARTY_RELEASE_ENVIRONMENT }, 'win32', 'x64')
+    // The template travels in resources under the directory the runtime resolves,
+    // and every piece the runtime materializes is present in the fixture.
+    expect(config.extraResources).toContainEqual({
+      from: TIANJIAN_THIRD_PARTY_PROFILE_FIXTURE,
+      to: TIANJIAN_THIRD_PARTY_PROFILE_RESOURCE_DIR,
+    })
+    for (const piece of PROFILE_TEMPLATE_PIECES) {
+      expect(existsSync(join(TIANJIAN_THIRD_PARTY_PROFILE_FIXTURE, piece)), piece).toBe(true)
+    }
+    const desktopVersion = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version
+    expect(readProfileTemplateMeta(TIANJIAN_THIRD_PARTY_PROFILE_FIXTURE)).toMatchObject({
+      familyVersion: desktopVersion,
+      manifestRevision: 1,
+    })
+    // A Windows package without the template must never be produced: the
+    // installer is the only delivery path for the platform plugin set.
+    expect(() => createElectronBuilderConfig(base, 'win32', 'x64'))
+      .toThrow(/third-party profile template is missing template-meta\.json/u)
   })
 
   it('packages every preload entry point the shell loads', async () => {
