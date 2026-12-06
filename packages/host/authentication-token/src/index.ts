@@ -16,21 +16,11 @@ export const inject = ['connection', 'connection.authentication', 'credentials']
 export interface Config {
   /** Absolute cookie lifetime in days; default 30. */
   cookieMaxAgeDays: number
-  /**
-   * TianJian platform gateway session secret (the value injected through
-   * `DSH_TIANJIAN_SESSION_SECRET`, ADR-0011). When set, browser authentication
-   * validates the gateway's `tj_session` cookie instead of minting dsh-auth
-   * cookies: no launch-token exchange, no API cookies. Account state is the
-   * gateway's live check, so this instance validates signature and expiry only.
-   * Empty (the schema default) keeps the official launch-token flow unchanged.
-   */
-  tianjianSessionSecret: string
 }
 
 /** Validate cookie lifetime before preparing the token implementation. */
 export const Config: z<Config> = z.object({
   cookieMaxAgeDays: z.natural().min(1).default(30),
-  tianjianSessionSecret: z.string().default(''),
 })
 
 /**
@@ -39,9 +29,7 @@ export const Config: z<Config> = z.object({
  * @param config - validated browser and API cookie lifetime.
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
-  const auth = config.tianjianSessionSecret === ''
-    ? await BrowserAuth.create(ctx[Context.root], ctx.credentials, config.cookieMaxAgeDays)
-    : BrowserAuth.createTianjian(ctx[Context.root], config.tianjianSessionSecret)
+  const auth = await BrowserAuth.create(ctx[Context.root], ctx.credentials, config.cookieMaxAgeDays)
   const peer = ctx.connection.createPeer({ principal: { kind: 'owner' } })
   const apiPeers = new Map<PeerScope['id'], PeerScope>()
   ctx.connection.authentication.register({

@@ -30,11 +30,8 @@ kind: "package-reference"
 | 字段 | 默认值 | 含义 |
 |---|---|---|
 | `cookieMaxAgeDays` | `30` | 浏览器与 API Cookie 的绝对有效期，单位为天 |
-| `tianjianSessionSecret` | `""`（官方模式） | 网关会话密钥（`DSH_TIANJIAN_SESSION_SECRET`）。非空时切换到天鉴模式：校验网关的 `tj_session` Cookie（HMAC-SHA256 签名与 payload `exp`），不再交换启动 Token，也不再签发官方 Cookie。账号状态（撤销、停用）仍由网关负责，网关位于每个浏览器请求之前。 |
 
 在 WebApp runtime 上配置 `printUrl` 与 `openBrowser`，而非本插件。不发布启动入口时，认证仍然可用。
-
-天鉴模式下浏览器已由网关完成认证：插件只接受签名正确且未过期的 `tj_session`，不向贡献的 `dsh web` 入口追加启动 Token，不签发 `dsh-auth-*` 或 API Cookie，并以 401 响应 `/connect`。缺失或无效的 `tj_session` 返回同一种 401，文案引导用户回到天鉴门户。`tianjianSessionSecret` 为空时保持官方启动 Token 与 `/connect` 行为不变。
 
 携带启动 Token query 的根路径请求由原 Token 交换处理：成功的 `GET /` 返回303、写入 Cookie，并重定向到 `./`；无效凭据返回401。其他路径的请求交给其路由 owner。WebApp 就绪后收集入口时，本插件向传入的基地址追加进程 Token，同时保留 authority、路径与其他 query 字段。贡献的入口允许自动打开。Token 不读取 WebApp 服务，也不拥有打印、就绪判断或原生浏览器打开器。
 

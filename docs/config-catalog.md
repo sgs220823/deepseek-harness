@@ -2287,15 +2287,6 @@ export interface Config {
 export interface Config {
   /** Absolute cookie lifetime in days; default 30. */
   cookieMaxAgeDays: number
-  /**
-   * TianJian platform gateway session secret (the value injected through
-   * `DSH_TIANJIAN_SESSION_SECRET`, ADR-0011). When set, browser authentication
-   * validates the gateway's `tj_session` cookie instead of minting dsh-auth
-   * cookies: no launch-token exchange, no API cookies. Account state is the
-   * gateway's live check, so this instance validates signature and expiry only.
-   * Empty (the schema default) keeps the official launch-token flow unchanged.
-   */
-  tianjianSessionSecret: string
 }
 ```
 <!-- END GENERATED config-catalog:@deepseek-ai/dsh-host-authentication-token -->

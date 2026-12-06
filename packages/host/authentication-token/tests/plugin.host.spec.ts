@@ -1,5 +1,4 @@
 /** Token plugin owns its HTTP exchange and returns existing Connection Peers. */
-import { createHmac } from 'node:crypto'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ConnectionAuthentication, type AuthenticationProvider, type HostConnectionHandle, type PeerScope } from '@deepseek-ai/dsh-client-connection'
@@ -14,7 +13,7 @@ import { BrowserAuth } from '../src/browser-auth.ts'
 const roots: Context[] = []
 afterEach(async () => { for (const ctx of roots.splice(0)) await ctx.fiber.dispose() })
 
-async function mounted(secure = false, before?: (ctx: Context) => void, config: Partial<Token.Config> = {}) {
+async function mounted(secure = false, before?: (ctx: Context) => void) {
   const ctx = new Context(); roots.push(ctx)
   const providers: AuthenticationProvider[] = []
   const routes: WebRoute[] = []
@@ -56,7 +55,7 @@ async function mounted(secure = false, before?: (ctx: Context) => void, config: 
         providers.push(provider)
         return () => { providers.splice(providers.indexOf(provider), 1) }
       })
-      await Token.apply(scope, { cookieMaxAgeDays: 30, tianjianSessionSecret: '', ...config })
+      await Token.apply(scope, { cookieMaxAgeDays: 30 })
     },
   })
   await fiber.await()
@@ -75,14 +74,6 @@ function response() {
 function request(url: string, method = 'GET'): IncomingMessage {
   return { url, method, headers: { host: 'localhost:3080' }, socket: { destroyed: false } } as IncomingMessage
 }
-
-it('materializes the empty TianJian secret through the schema default', () => {
-  // `Config.tianjianSessionSecret` is a required field with an empty default:
-  // Loader-validated compositions always carry it, so `apply` reads it directly.
-  expect(Token.Config()).toMatchObject({ cookieMaxAgeDays: 30, tianjianSessionSecret: '' })
-  expect(Token.Config({ cookieMaxAgeDays: 30, tianjianSessionSecret: 'gateway-secret' }))
-    .toMatchObject({ tianjianSessionSecret: 'gateway-secret' })
-})
 
 it('keeps login URL construction internal and registers only the standard plugin exports', async () => {
   expect(Object.keys(Token).sort()).toEqual(['Config', 'apply', 'inject', 'name'])
@@ -235,45 +226,4 @@ it('contributes its complete login URL only while the provider is mounted', asyn
   const after: WebEntryUrl[] = []
   ctx.emit('webserver/entry-url', 'https://public.test/ui/', after)
   expect(after).toEqual([])
-})
-
-/** Gateway-compatible session value: `base64url(payloadJson).base64url(hmac)`. */
-function tianjianSession(secret: string): string {
-  const body = Buffer.from(JSON.stringify({
-    id: 1, username: 'officer', role: 'user', jti: 'session-1',
-    exp: Math.floor(Date.now() / 1000) + 3600,
-  }), 'utf8').toString('base64url')
-  const signature = createHmac('sha256', secret).update(body).digest('base64url')
-  return `tj_session=${body}.${signature}`
-}
-
-it('validates the platform session and closes official exchanges when configured', async () => {
-  const secret = '0123456789abcdef0123456789abcdef0123456789abcdef'
-  const { ctx, providers, routes, createPeer } = await mounted(false, undefined, { tianjianSessionSecret: secret })
-  const entries: WebEntryUrl[] = []
-  ctx.emit('webserver/entry-url', 'http://localhost:3080/ui/', entries)
-  expect(entries).toEqual([{ label: 'dsh web', url: 'http://localhost:3080/ui/', open: true }])
-
-  const facts = { headers: { host: 'localhost:3080', cookie: tianjianSession(secret) } }
-  expect(providers[0]!.authenticate(facts)).toBe(createPeer.mock.results[0]!.value)
-  expect(providers[0]!.authenticate({ headers: { host: 'localhost:3080' } })).toBeUndefined()
-
-  const tokenVisit = response()
-  await ctx.waterfall('webserver/request', request('/?token=stale-launch-token'), tokenVisit.res, vi.fn(async () => {}))
-  expect(tokenVisit.state.status).toBe(401)
-  expect(tokenVisit.state.headers?.['set-cookie']).toBeUndefined()
-
-  const connect = response()
-  await routes[0]!.handler(request('/connect?token=stale-launch-token'), connect.res)
-  expect(connect.state.status).toBe(401)
-  expect(connect.state.headers?.['set-cookie']).toBeUndefined()
-  expect(createPeer).toHaveBeenCalledTimes(1)
-})
-
-it('keeps the official launch-token flow when the platform secret is empty', async () => {
-  const { ctx } = await mounted(false, undefined, { tianjianSessionSecret: '' })
-  const entries: WebEntryUrl[] = []
-  ctx.emit('webserver/entry-url', 'http://localhost:3080/ui/', entries)
-  expect(entries).toHaveLength(1)
-  expect(new URL(entries[0]!.url).searchParams.get('token')).toMatch(/^[A-Za-z0-9_-]{43}$/)
 })
