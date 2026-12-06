@@ -51,7 +51,7 @@ async function mount(url = 'https://login.example/ui/', protocol: 'http:' | 'htt
   } as WebServer)
   ctx.provide('webApp', { getAdvertisedUrl: () => url })
   await ctx.plugin(Connection, { trustedHosts: ['login.example', 'other.example', '127.login.example'] })
-  if (withToken) await ctx.plugin(Token, { cookieMaxAgeDays: 30, tianjianSessionSecret: '' })
+  if (withToken) await ctx.plugin(Token, { cookieMaxAgeDays: 30 })
   const fiber = ctx.plugin(RemoteConnection, RemoteConnection.Config({ ticketLifetimeMs: 120_000, pollIntervalMs: 1000 }))
   await fiber
   const registered = routes.find((entry): entry is WebResourceRoute => entry.path === '/' && 'resource' in entry)!
